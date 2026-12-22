@@ -1,0 +1,153 @@
+# RL Lab
+
+A visualization-first lab for learning machines. Train agents from scratch and watch
+them in one simulation: a whole population of cars on a track, a team of explorers in a
+maze. Click any agent to open its brain: its neural network firing live, or its Q-table
+and the update it just made, with real numbers.
+
+The lab is organised into **projects** (scenarios: a maze, self-driving cars, ...). Each
+is a self-contained folder with its world, the **models** that learn it, and a chapter that
+explains it; shared code (the interfaces, the training loop, learners any scenario can
+use, each with a chapter of its own) lives in `core`.
+
+Every model has its own run: start it, pause it, close it, open it again tomorrow. It
+stops by itself when it is solved, hits a round limit, or stops improving. Then test it on
+maps it has never seen, to tell a learned skill from a memorized map, and race saved
+earlier generations against it to see the progress. Every run is timed (faster is
+better): each map keeps its record finish. A project's **Sandbox** races saved models
+from any of its models on a fresh track, with a car you drive yourself.
+
+The **Chapters** tab opens on an overview, then has a chapter per project (what it does)
+and per model (how the technique works, with examples), linked both ways.
+
+The RL is a plain Python package (`rllab`, numpy, plus Numba to compile the cars' sensor
+ray cast); `backend/` is a thin FastAPI wrapper so the React frontend can drive it, streamed
+over a WebSocket. Numba is optional: without it the sensors run in numpy, slower, on a
+slightly coarser copy of the walls.
+
+## Setup
+
+Needs Python 3.10+ and Node 18+. Python runs from a virtual environment in `.venv`
+inside the project; you set it up once per machine.
+
+```powershell
+# --- How this project's .venv was made ---
+# Python isn't on the PATH on this machine, so Miniconda's Python created it.
+# A venv stays linked to the Python that made it: if Miniconda is removed or
+# upgraded, delete .venv and run these two lines again.
+& "$env:USERPROFILE\miniconda3\python.exe" -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# --- Generic way: any machine with Python on the PATH ---
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+# macOS / Linux: python3 -m venv .venv && .venv/bin/python -m pip install -r requirements.txt
+
+# --- Frontend (once, and after pulling changes to it) ---
+npm --prefix frontend install
+npm --prefix frontend run build
+```
+
+### GPU (for bigger networks later, not needed yet)
+
+The current models use a Q-table and tiny networks (195 weights for a car's policy),
+all run as batched numpy multiplies; a GPU would only slow them down. When projects
+with large networks arrive, install the CUDA build of PyTorch into the venv (this machine has
+an NVIDIA RTX 4070 Ti SUPER). Get the exact command from https://pytorch.org/get-started/locally/
+(Windows, Pip, a CUDA version); it looks like this, with the `cuXXX` part changing over time:
+
+```powershell
+.venv\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu128
+```
+
+The badge at the top right of the app shows what the server found: `CPU · numpy`,
+`CPU · torch without CUDA`, or `GPU · <name>`.
+
+## Run it
+
+```powershell
+.venv\Scripts\python.exe run.py
+```
+
+Then open http://127.0.0.1:8000. Stop the server with Ctrl+C: open projects are saved first.
+
+### Working on the frontend
+
+Run the server as above, and in a second terminal start Vite, which reloads the page as
+you edit and forwards `/api` and `/ws` to the server:
+
+```powershell
+npm --prefix frontend run dev
+```
+
+Then open http://127.0.0.1:5173.
+
+### Settings
+
+Environment variables, set before starting (PowerShell: `$env:PORT="8080"`):
+
+| Variable | Default | What |
+|---|---|---|
+| `HOST` | `127.0.0.1` | `0.0.0.0` makes it reachable from other devices on your network |
+| `PORT` | `8000` | port to listen on |
+| `RL_LAB_RELOAD` | off | `1` restarts the server when Python files change (open projects are saved first) |
+| `RL_LAB_DATA` | `data/` | folder where projects keep their run data |
+
+## Tests
+
+```powershell
+.venv\Scripts\python.exe -m pytest tests -q
+npm --prefix frontend run typecheck
+```
+
+The tests check that every generated maze and track is completable, that Q-learning
+memorizes its maze (and fails unseen ones), that neuroevolution learns to drive and
+handles unseen tracks, that PPO's hand-written gradients match finite differences, the
+run lifecycle (stop conditions, save, close, resume, evaluate, reset), saved generations,
+code-defined models, the sandbox (including a keyboard car), and the API and live stream.
+
+## Where things live
+
+```
+run.py                        starts the server
+rllab/                        the RL package (no web code)
+  core/                       shared by every scenario
+    base.py                   the contracts: World (many agents at once), Learner, Param,
+                              scenario discovery
+    project.py                a model's run: rounds, stop conditions, speed, saving,
+                              resume, evaluation, saved generations
+    sandbox.py                race saved models of a scenario, plus a keyboard car
+    learners/                 learners any scenario can use, each with its chapter:
+                              classic.py (Q-learning), evolution.py, ppo.py, <learner>.md
+    chapter.md                the overview chapter
+  scenarios/<name>/           one folder per scenario (discovered automatically):
+    __init__.py               SCENARIO: title, summary, its models, sandbox or not
+    world.py                  its world
+    chapter.md                its chapter
+backend/server.py             the web wrapper: REST API + WebSocket stream, chapters
+tests/test_lab.py
+frontend/src/
+  App.tsx                     the shell: tabs, layout
+  core/                       api, model page, sandbox page, sidebar, charts, controls,
+                              chapters, learners/ (brain panels)
+  scenarios/<name>/view.tsx   how each scenario's world is drawn (registered in scenarios/index.ts)
+data/<scenario>/<model>/      each model's run data (not in git): project.json,
+                              rounds.jsonl, checkpoint.npz, evals.json, snapshots/
+                              e.g. data/self-driving-cars/ppo/
+```
+
+Models are defined in code, not in the UI: each scenario's `SCENARIO["models"]` lists
+them, and the server creates any that aren't in `data/` yet. A model's folder is
+self-contained, so it can be copied to another machine and resumed there.
+
+To add a scenario, see the recipe at the end of
+[rllab/core/chapter.md](rllab/core/chapter.md).
+
+## What's in it so far
+
+| Project | World | Models | What it shows |
+|---|---|---|---|
+| Maze | generated mazes (1 to train, 4 unseen) | Q-learning: explorers sharing one table | Q-values, values, visits, policy arrows, the TD update step by step; why a table can't generalize |
+| Self-driving cars | generated tracks: a three-stage training plan from flowing loops to big F1-style circuits, some driven clockwise, 5 unseen circuits to test (2 normal, 3 big; hairpins, chicanes); cars with 15 distance sensors, tyre grip, downforce and sliding, separate throttle and brake | Neuroevolution: 50 networks per generation, bred. PPO: one shared actor-critic network, reinforcement learning. Plus a sandbox. | every car at once, sensor rays, the selected car's network live; lineage and breeding, or the action spread, critic and updates; races between models and against you |
+
+A random policy works in both worlds as a baseline.

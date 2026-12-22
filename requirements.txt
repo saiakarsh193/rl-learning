@@ -1,0 +1,6 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+numpy>=1.26
+numba>=0.60  # optional: compiles hot loops to machine code; code falls back to numpy without it
+pytest>=8.0
+httpx>=0.27

@@ -1,0 +1,506 @@
+"""Tests: the worlds behave, the learners learn, projects survive a restart, the API works."""
+from __future__ import annotations
+
+import time
+from collections import deque
+
+import numpy as np
+import pytest
+
+from rllab.core import LEARNERS, WORLDS, load_plugins, resolve_params
+from rllab.core.project import ProjectStore, run_policy
+
+load_plugins()
+
+
+def make(world: str, learner: str, world_cfg=None, learner_cfg=None, seed=0):
+    w = WORLDS[world](resolve_params(WORLDS[world].params, world_cfg), seed)
+    return w, LEARNERS[learner](w, resolve_params(LEARNERS[learner].params, learner_cfg), seed)
+
+
+def train_rounds(w, lr, rounds: int):
+    """Like a project: each round runs every training map, then the learner learns."""
+    for _ in range(rounds):
+        scores = np.zeros(lr.population)
+        success = np.ones(lr.population, dtype=bool)
+        for m in w.maps()["train"]:
+            obs = w.reset(lr.population, m)
+            done = np.zeros(lr.population, dtype=bool)
+            while not done.all():
+                a, _ = lr.act(obs, True, 0)
+                st = w.step(a)
+                lr.observe(obs, a, st, ~done, 0)
+                scores += st.reward * ~done
+                done, obs = st.done, st.obs
+            success &= w.success()
+        lr.end_round(scores, success)
+
+
+def shortest_path(wall: np.ndarray, start, goal) -> int:
+    q, seen = deque([(tuple(start), 0)]), {tuple(start)}
+    while q:
+        (r, c), d = q.popleft()
+        if (r, c) == tuple(goal):
+            return d
+        for dr, dc in ((-1, 0), (0, 1), (1, 0), (0, -1)):
+            nxt = (r + dr, c + dc)
+            if not wall[nxt] and nxt not in seen:
+                seen.add(nxt)
+                q.append((nxt, d + 1))
+    return -1
+
+
+# ------------------------------------------------------------------ maze
+def test_mazes_are_fixed_and_solvable():
+    w, _ = make("maze", "random", {"size": 5, "train_mazes": 2, "test_mazes": 3})
+    assert w.maps() == {"train": ["maze 1", "maze 2"], "test": ["maze 3", "maze 4", "maze 5"]}
+    w2, _ = make("maze", "random", {"size": 5, "train_mazes": 2, "test_mazes": 3}, seed=99)
+    for m in w.maps()["train"] + w.maps()["test"]:
+        assert (w.walls(m) == w2.walls(m)).all()  # same name, same maze, whatever the seed
+        assert shortest_path(w.walls(m), w.start, w.goal) > 0
+    assert not (w.walls("maze 1") == w.walls("maze 2")).all()
+
+
+def test_maze_rules():
+    w, _ = make("maze", "random", {"size": 3, "max_steps": 20})
+    w.reset(2, "maze 1")
+    st = w.step(np.array([0, 3]))  # up and left from (1,1): both walls
+    assert (w.pos == [1, 1]).all() and list(st.reward) == [-1, -1] and st.info["events"] == ["bump", "bump"]
+    for _ in range(19):
+        st = w.step(np.array([0, 0]))
+    assert st.done.all() and not st.terminated.any() and st.info["events"] == ["timeout", "timeout"]
+    st = w.step(np.array([1, 1]))
+    assert (st.reward == 0).all()  # done agents get nothing
+
+
+def test_q_learning_memorizes_its_maze():
+    w, lr = make("maze", "q_learning", {"size": 6, "train_mazes": 1, "test_mazes": 3}, {"explorers": 4}, seed=1)
+    train_rounds(w, lr, 120)
+    ev, _ = make("maze", "random", dict(w.config))
+    ok, score, steps = run_policy(lr, ev, "maze 1")
+    assert ok and steps == shortest_path(ev.walls("maze 1"), ev.start, ev.goal)
+    # Its table is indexed by cell number: useless in a maze it has never seen.
+    assert sum(run_policy(lr, ev, m)[0] for m in w.maps()["test"]) <= 1
+
+
+# ------------------------------------------------------------------ track
+def wall_follower(obs: np.ndarray, sensor_range: float = 60.0) -> np.ndarray:
+    """Steer toward the side with more room; brake when a wall is near ahead and it's fast.
+    Outputs where it wants the controls; the car moves them there within its rate limits."""
+    r = obs[:, :5]  # rays R90 R45 0 L45 L90, as a fraction of the sensor range
+    steer = np.clip((r[:, 3] + r[:, 4] - r[:, 0] - r[:, 1]) * 2.0 * sensor_range / 30, -1, 1)
+    ahead = r[:, 2] * sensor_range
+    fast = obs[:, 5] > 0.45
+    throttle = np.where(ahead > 18, 1.0, np.where(fast, 0.0, 0.4))
+    brake = np.where((ahead <= 18) & fast, 0.6, 0.0)
+    return np.stack([steer, throttle, brake], 1)
+
+
+def test_every_track_is_drivable_from_sensors_alone():
+    # Stage 1 trains on 3 loops; the unseen tests are circuits 1-5
+    w, _ = make("track", "random", {})
+    assert w.maps() == {"train": ["loop 1", "loop 2", "loop 3"],
+                        "test": ["circuit 1", "circuit 2", "circuit 3 · size 1.6, corners 16, hairpins 0.5",
+                                 "circuit 4 · size 1.6, corners 16, hairpins 0.5",
+                                 "circuit 5 · size 1.6, corners 16, hairpins 0.5"]}
+    for m in w.all_maps()["train"] + w.maps()["test"]:  # every stage's tracks
+        obs = w.reset(1, m)
+        while True:
+            st = w.step(wall_follower(obs))
+            obs = st.obs
+            if st.done[0]:
+                break
+        assert st.info["events"][0] == "finished", m
+        assert w.success()[0] and st.terminated[0]
+        assert (w.lap_ticks[0] > 0).all() and w.lap_ticks[0, -1] == w.t  # last lap = the finish
+
+
+def test_too_fast_into_a_corner_slides():
+    w, _ = make("track", "random")
+    worst = []
+    for speed in (8.0, 30.0):
+        w.reset(1, "loop 1")
+        w.speed[:] = speed
+        slide = 0.0
+        for _ in range(15):  # full lock, coasting
+            w.step(np.array([[1.0, 0.0, 0.0]]))
+            slide = max(slide, abs(w.slide[0]))
+        worst.append(slide)
+    assert worst[0] < 0.05 < 1.0 < worst[1]  # slow: tyres hold; fast: it slides
+
+
+def test_track_crash_and_stall():
+    w, _ = make("track", "random")
+    w.reset(2, "loop 1")
+    for _ in range(400):
+        st = w.step(np.array([[1.0, 1.0, 0.0], [0.0, 0.0, 1.0]]))  # full lock into a wall / brake and sit
+        if st.done.all():
+            break
+    assert w.done.all() and not w.success().any()
+    assert w.progress[1] < 1  # never moved
+
+
+def test_neuroevolution_learns_to_drive_and_generalizes():
+    # Stage 1's loops to train, three other loops to test: quick. (Loops -> circuits is the
+    # chapter's experiment.) Right after the first solve it can still be shaky on new bends, so give it 20.
+    w, lr = make("track", "neuroevolution", {}, {"population": 50}, seed=1)
+    unseen = ["loop 4", "loop 5", "loop 6"]
+    ev, _ = make("track", "random", dict(w.config))
+    for g in range(80):
+        train_rounds(w, lr, 1)  # one generation: every car on every training track
+        if g >= 19 and all(run_policy(lr, ev, m)[0] for m in w.maps()["train"]):
+            break
+    assert all(run_policy(lr, ev, m)[0] for m in w.maps()["train"])
+    assert sum(run_policy(lr, ev, m)[0] for m in unseen) >= 2  # mostly carries over
+
+
+def test_neuroevolution_elites_survive():
+    w, lr = make("track", "neuroevolution", {}, {"population": 10, "elites": 2}, seed=3)
+    before = lr.genomes.copy()
+    scores = np.arange(10.0)
+    lr.end_round(scores, np.zeros(10, dtype=bool))
+    assert (lr.genomes[0] == before[9]).all() and (lr.genomes[1] == before[8]).all()
+    assert lr.champion_id == 10 and lr.tags()["elite"].sum() == 2
+
+
+# ------------------------------------------------------------------ projects
+def test_project_lifecycle(tmp_path):
+    store = ProjectStore(tmp_path)
+    p = store.create("Maze test", "maze", "q_learning", {"size": 4, "test_mazes": 2},
+                     {"explorers": 2}, {"max_rounds": 0, "when_solved": True}, seed=3, speed=0)
+    p.play()
+    deadline = time.time() + 30
+    while not p.finished and time.time() < deadline:
+        time.sleep(0.05)
+    assert p.finished and "training map" in p.stop_reason
+    assert p.check["solved"] == p.check["of"] == 1 and p.check["total_time"] > 0
+    assert (p.folder / "checkpoint.npz").exists() and p.folder.parent.parent == tmp_path
+    done = [r for r in p.records if r["success"] > 0]
+    assert done and all(r["times"]["maze 1"] > 0 for r in done)
+    assert p.best_times["maze 1"]["time"] == min(r["times"]["maze 1"] for r in done)
+
+    result = p.evaluate()
+    by_split = {r["map"]: r["split"] for r in result["results"]}
+    assert by_split == {"maze 1": "train", "maze 2": "test", "maze 3": "test"}
+    assert result["train_success"] == 1.0 and result["train_time"] == result["results"][0]["time"] > 0
+
+    p.set_mode("run", "maze 2")
+    assert not p.running  # a test waits for Play
+    p.step(3)
+    time.sleep(0.3)
+    assert p.snapshot()["map"] == "maze 2" and p.snapshot()["n"] == 1
+    p.play()  # replaying the best policy is not training: the stop stays
+    time.sleep(0.2)
+    assert p.status() == "running" and p.finished and p.stop["when_solved"] is True
+    p.set_mode("train")  # back to the stopped run
+    assert p.status() == "finished"
+
+    rounds, q = p.round, p.learner.Q.copy()
+    store.close(p.id)
+    assert store.list()[0]["status"] == "finished"
+    p2 = store.resume(p.id)
+    assert p2.round == rounds and (p2.learner.Q == q).all() and p2.finished and len(p2.evals) == 1
+    assert len(p2.records) == rounds and p2.best_times == p.best_times
+
+    p2.play()  # continuing past "solved" turns that condition off
+    time.sleep(0.3)
+    assert not p2.finished and p2.stop["when_solved"] is False
+    p2.pause()
+    p2.reset()
+    assert p2.round == 0 and not p2.records and not p2.evals
+    store.delete(p.id)
+    assert not p.folder.exists() and store.list() == []
+
+
+def test_checkpoint_that_no_longer_fits_is_refused(tmp_path):
+    """No silent start-over: a checkpoint from a different network shape won't load."""
+    store = ProjectStore(tmp_path)
+    p = store.create("Cars", "track", "neuroevolution", {"time_limit": 10}, {"population": 6}, seed=1, speed=0)
+    p.step(3)
+    store.close(p.id)
+    ckpt = p.folder / "checkpoint.npz"
+    data = dict(np.load(ckpt))
+    data["genomes"] = data["genomes"][:, :-3]  # as if the code had changed its network size
+    np.savez(ckpt, **data)
+    with pytest.raises(ValueError):
+        store.resume(p.id)
+    store.shutdown()
+
+
+def test_snapshots_bring_back_earlier_rounds(tmp_path):
+    store = ProjectStore(tmp_path)
+    p = store.create("Maze", "maze", "q_learning", {"size": 4}, {"explorers": 2},
+                     {"max_rounds": 6, "when_solved": False}, seed=2, speed=0, snapshot_every=2)
+    p.play()
+    deadline = time.time() + 30
+    while not p.finished and time.time() < deadline:
+        time.sleep(0.02)
+    assert [s["round"] for s in p.snapshots] == [1, 2, 4, 6]
+    assert all((p.folder / s["file"]).exists() for s in p.snapshots)
+    q1 = p._policy(1).Q.copy()
+    assert not np.array_equal(q1, p.learner.Q)  # an earlier, less trained table
+
+    p.set_mode("run", "maze 1", ["latest", 2, 1])  # two snapshots race "now"
+    assert p.run_policies == [1, 2, "latest"] and p.n == 3
+    p.step(3)
+    time.sleep(0.2)
+    snap = p.snapshot()
+    assert snap["run_labels"] == ["episode 1", "episode 2", "now (episode 6)"] and len(snap["done"]) == 3
+    with pytest.raises(ValueError):
+        p.set_mode("run", "maze 1", [3])  # not saved
+
+    ev = p.evaluate(2)
+    assert ev["policy"] == 2 and ev["at_round"] == 2
+
+    store.close(p.id)
+    p2 = store.resume(p.id)
+    assert [s["round"] for s in p2.snapshots] == [1, 2, 4, 6] and np.array_equal(p2._policy(1).Q, q1)
+    p2.reset()
+    assert p2.snapshots == [] and not (p2.folder / "snapshots").exists()
+    store.shutdown()
+
+
+def test_declared_projects_are_created_once(tmp_path):
+    from rllab.core import declared_projects
+    store = ProjectStore(tmp_path)
+    declared = declared_projects()
+    ids = {f"{d['scenario']}.{d['key']}" for d in declared}
+    assert ids >= {"self-driving-cars.neuroevolution", "self-driving-cars.ppo", "maze.q-learning"}
+    made = store.ensure_declared(declared)
+    assert set(made) == ids and not store.open
+    for model in ("neuroevolution", "ppo"):  # data/<scenario>/<model>/
+        assert (tmp_path / "self-driving-cars" / model / "project.json").exists()
+    assert store.ensure_declared(declared) == []  # already there
+    with pytest.raises(ValueError):
+        store.create("Again", "maze", "random", key="q-learning", scenario="maze")
+
+
+def test_settings_are_saved_and_defaults_come_from_code(tmp_path):
+    from rllab.core import declared_projects
+    store = ProjectStore(tmp_path)
+    store.ensure_declared(declared_projects())
+    p = store.resume("self-driving-cars.neuroevolution")
+    d = p.defaults()
+    assert d["world"]["sensors"] == "15" and d["world"]["stage1_rounds"] == 10
+    assert d["learner"]["population"] == 50 and d["stop"]["patience"] == 0
+    assert d["run"]["snapshot_every"] == 10
+    p.update_config(world={"laps": 3}, learner={"hidden": 4}, stop={"patience": 7}, run={"snapshot_every": 5})
+    store.close(p.id)
+    p = store.resume("self-driving-cars.neuroevolution")  # every change survives a reopen
+    assert p.world_config["laps"] == 3 and p.learner_config["hidden"] == 4
+    assert p.stop["patience"] == 7 and p.run_params["snapshot_every"] == 5
+    assert p.info()["defaults"]["world"]["laps"] == 2  # defaults stay what the code says
+    store.shutdown()
+
+
+def test_round_limit(tmp_path):
+    store = ProjectStore(tmp_path)
+    p = store.create("Random", "maze", "random", {"size": 3, "max_steps": 20}, {"agents": 2},
+                     {"max_rounds": 5, "when_solved": False}, seed=1, speed=0)
+    p.play()
+    for _ in range(200):
+        if p.finished:
+            break
+        time.sleep(0.02)
+    assert p.finished and p.round == 5 and "limit" in p.stop_reason
+    store.shutdown()
+
+
+def test_learner_world_mismatch(tmp_path):
+    with pytest.raises(ValueError):
+        ProjectStore(tmp_path).create("x", "maze", "neuroevolution")
+
+
+# ------------------------------------------------------------------ server
+def test_api_and_stream(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend import server
+    from rllab.core import declared_projects
+
+    monkeypatch.setattr(server, "store", ProjectStore(tmp_path))
+    server.store.ensure_declared(declared_projects())
+    c = TestClient(server.app)
+    cat = c.get("/api/catalog").json()
+    assert {w["key"] for w in cat["worlds"]} == {"maze", "track"}
+    assert next(l for l in cat["learners"] if l["key"] == "neuroevolution")["worlds"] == ["track"]
+    assert [sc["key"] for sc in cat["scenarios"]] == ["maze", "self-driving-cars"] and cat["run_params"]
+    assert c.post("/api/projects", json={}).status_code in (404, 405)  # projects come from code
+
+    pid = "self-driving-cars.neuroevolution"
+    info = c.post(f"/api/projects/{pid}/open").json()
+    assert info["scenario"] == "self-driving-cars" and info["run"]["snapshot_every"] == 10
+    assert info["maps"]["test"] == [f"circuit {i}" for i in range(1, 6)]
+    assert info["obs_labels"] == ["R 90°", "R 45°", "0°", "L 45°", "L 90°", "speed", "slide", "steer", "throttle", "brake"]
+    assert info["action_labels"] == ["steer", "throttle", "brake"]
+    assert c.post(f"/api/projects/{pid}/control", json={"action": "step", "n": 5}).status_code == 200
+    assert c.post(f"/api/projects/{pid}/control", json={"action": "mode", "mode": "run", "map": "nope"}).status_code == 400
+    r = c.post(f"/api/projects/{pid}/config", json={"learner": {"hidden": 4, "mutation_size": 0.2},
+                                                    "stop": {"patience": 50}}).json()
+    assert r["pending_reset"] == ["hidden"]
+
+    with c.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "watch", "id": pid})
+        for _ in range(5):
+            msg = ws.receive_json()
+            if msg["watched"]:
+                break
+        w = msg["watched"]
+        assert w["info"]["id"] == pid and w["spec"]["type"] == "track"
+        assert w["snap"]["brain"]["kind"] == "network" and len(w["snap"]["world"]["x"]) == 50
+        assert w["info"]["world_desc"]["time_unit"] == "s" and "best_times" in w["snap"]
+        assert msg["open"][0]["id"] == pid
+
+    ev = c.post(f"/api/projects/{pid}/evaluate").json()
+    assert len(ev["results"]) == 8 and ev["results"][0]["spec"]["type"] == "track"
+    assert c.post(f"/api/projects/{pid}/close").status_code == 200
+    assert c.post(f"/api/projects/{pid}/open").json()["id"] == pid
+    assert c.post(f"/api/projects/{pid}/control", json={"action": "mode", "mode": "run", "map": "loop 1",
+                                                        "policies": [5]}).status_code == 400  # no such snapshot
+    assert c.post(f"/api/projects/{pid}/evaluate?policy=5").status_code == 400
+
+    chapters = c.get("/api/chapters").json()
+    kinds = {k: [ch["slug"] for ch in chapters if ch["kind"] == k] for k in ("overview", "scenario", "model")}
+    assert kinds == {"overview": ["lab"], "scenario": ["maze", "self-driving-cars"],
+                     "model": ["q-learning", "neuroevolution", "ppo"]}
+    ppo = c.get("/api/chapters/ppo").json()  # a model chapter links the models that use it
+    assert [p["id"] for p in ppo["projects"]] == ["self-driving-cars.ppo"] and "clip" in ppo["body"]
+    racing = c.get("/api/chapters/self-driving-cars").json()
+    assert racing["projects"][0]["id"] == pid and "neural network" in racing["body"]
+    assert c.get("/api/chapters/nope").status_code == 404
+
+
+# ================================================================ PPO
+def test_ppo_gradients_match_finite_differences():
+    w, lr = make("track", "ppo", {}, {"agents": 4, "entropy": 0.01}, seed=3)
+    rng = np.random.default_rng(0)
+    for k in lr.p:  # off the init, so every path is live
+        lr.p[k] = lr.p[k] + rng.normal(0, 0.3, lr.p[k].shape)
+    B = 30
+    obs = rng.random((B, lr.n_in))
+    _, mu = lr.actor(obs)
+    act = mu + rng.normal(0, 0.5, mu.shape)
+    logp_old = lr._logp(act, mu) + rng.normal(0, 0.15, B)  # ratios around 1, some past the clip
+    adv, ret = rng.normal(size=B), rng.normal(size=B)
+    _, g, _ = lr.grads(obs, act, logp_old, adv, ret)
+    for k, P in lr.p.items():
+        num = np.zeros_like(P)
+        for i in np.ndindex(P.shape):
+            old = P[i]
+            P[i] = old + 1e-6
+            hi = lr.grads(obs, act, logp_old, adv, ret)[0]
+            P[i] = old - 1e-6
+            lo = lr.grads(obs, act, logp_old, adv, ret)[0]
+            P[i] = old
+            num[i] = (hi - lo) / 2e-6
+        assert np.abs(num - g[k]).max() <= 1e-5 * (np.abs(num).max() + 1e-9), k
+
+
+def test_ppo_learns_and_saves():
+    """A few rounds: it updates, holds decisions, and its checkpoint round-trips."""
+    w, lr = make("track", "ppo", {"time_limit": 15},
+                 {"agents": 8, "rollout": 16}, seed=2)
+    std0 = np.exp(lr.p["log_std"]).copy()
+    a1, _ = lr.act(w.reset(8, w.maps()["train"][0]), True, 0)
+    train_rounds(w, lr, 3)
+    assert lr.updates >= 2 and lr.history[-1]["samples"] > 0
+    assert not np.allclose(np.exp(lr.p["log_std"]), std0)  # the spread is learned
+    w2, lr2 = make("track", "ppo", {}, {"agents": 8, "rollout": 16}, seed=9)
+    lr2.load_state_dict({k: np.array(v) for k, v in lr.state_dict().items()})
+    obs = w.reset(8, w.maps()["train"][0])
+    assert np.allclose(lr.act(obs, False, 0)[0], lr2.act(obs, False, 0)[0])  # same policy
+    held = lr.act(obs, True, 0)[0]  # a decision is held for decide_every ticks
+    st = w.step(held)
+    lr.observe(obs, held, st, np.ones(8, bool), 0)
+    assert np.array_equal(lr.act(st.obs, True, 0)[0], held)
+
+
+# ================================================================ sandbox
+def test_sandbox_races_saved_models_and_a_person(tmp_path):
+    from rllab.core import declared_projects
+    from rllab.core.sandbox import Sandbox
+    store = ProjectStore(tmp_path)
+    store.ensure_declared(declared_projects())
+    p = store.resume("self-driving-cars.neuroevolution")
+    p.update_config(learner={"population": 6})
+    p.reset()
+    p.step(5)
+    store.shutdown()
+    sb = Sandbox("self-driving-cars", store)
+    try:
+        opts = {o["model"]: o for o in sb.options()}
+        assert set(opts) == {"neuroevolution", "ppo"} and opts["neuroevolution"]["policies"][0]["policy"] == "latest"
+        sb.setup("circuit 777", [{"model": "neuroevolution", "policy": "latest"}, {"model": "ppo", "policy": "latest"}],
+                 human=True)
+        assert [e["model"] for e in sb.entrants] == ["neuroevolution", "ppo", "you"] and sb.n == 3
+        sb.drive(1, 1, 0)  # full left, full throttle
+        with sb.lock:
+            for _ in range(10):
+                sb._tick()
+        assert sb.world.speed[2] > 0 and 0 < sb.human_now[0] <= 1  # it moved; the wheel eased round
+        snap = sb.snapshot()
+        assert snap["labels"][2] == "You" and snap["map"] == "circuit 777"
+        with pytest.raises(ValueError):
+            sb.setup(entrants=[{"model": "neuroevolution", "policy": 12345}])
+        with pytest.raises(ValueError):
+            sb.setup(entrants=[{"model": "ppo", "policy": "latest"}] * 9)
+    finally:
+        sb.close()
+
+
+def test_sandbox_api_and_keyboard_over_the_stream(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from backend import server
+    from rllab.core import declared_projects
+
+    monkeypatch.setattr(server, "store", ProjectStore(tmp_path))
+    monkeypatch.setattr(server, "sandboxes", {})
+    server.store.ensure_declared(declared_projects())
+    with TestClient(server.app) as c:
+        assert c.get("/api/sandbox/maze").status_code == 404  # the maze has no sandbox
+        info = c.get("/api/sandbox/self-driving-cars").json()
+        assert {o["model"] for o in info["options"]} == {"neuroevolution", "ppo"}
+        r = c.post("/api/sandbox/self-driving-cars/setup",
+                   json={"map": "loop 1", "entrants": [{"model": "ppo", "policy": "latest"}], "human": True})
+        assert r.status_code == 200
+        assert c.post("/api/sandbox/self-driving-cars/setup", json={"entrants": [{"model": "nope", "policy": "latest"}]}).status_code == 400
+        with c.websocket_connect("/ws") as ws:
+            ws.send_json({"type": "watch", "id": "sandbox:self-driving-cars"})
+            ws.send_json({"type": "drive", "steer": -1, "throttle": 1, "brake": 0})
+            for _ in range(20):
+                msg = ws.receive_json()
+                if msg["watched"] and "info" in msg["watched"]:
+                    break
+            snap = msg["watched"]["snap"]
+            assert snap["labels"] == ["PPO · now", "You"] and msg["watched"]["spec"]["map"] == "loop 1"
+            sb = server.sandboxes["self-driving-cars"]
+            for _ in range(50):
+                if sb.human_target[1] == 1:
+                    break
+                ws.receive_json()
+            assert list(sb.human_target) == [-1, 1, 0]
+
+
+def test_training_plan_stages():
+    """Three stages in a fixed order; rounds, tracks and laps per stage are settings; 0 rounds skips one."""
+    w, _ = make("track", "random", {"stage2_rounds": 0, "stage2_tracks": 4, "stage3_tracks": 2, "stage3_laps": 3})
+    w.set_round(0)  # every second track runs clockwise
+    assert w.stage == 0 and w.maps()["train"] == ["loop 1", "loop 2 · clockwise", "loop 3"] and w.more_maps_coming
+    w.set_round(10)  # stage 2 skipped: straight to the big circuits, numbered after stage 2's
+    assert w.stage == 2 and not w.more_maps_coming
+    assert w.maps()["train"] == ["circuit 10 · size 1.6, corners 16, hairpins 0.5",
+                                 "circuit 11 · size 1.6, corners 16, hairpins 0.5, clockwise"]
+    w.reset(1, w.maps()["train"][0])
+    assert w.laps == 3  # the stage's laps on its own tracks
+    w.reset(1, "circuit 1")
+    assert w.laps == w.config["laps"]  # unseen tracks keep the test laps
+    plan = w.plan()  # what project.json records: every stage's tracks in full
+    assert [s["stage"] for s in plan["stages"]] == [1, 2, 3] and plan["stages"][1]["rounds"] == 0
+    assert len(plan["stages"][1]["tracks"]) == 4
+    t = plan["stages"][2]["tracks"][0]
+    assert (t["style"], t["seed"], t["size"], t["corners"]) == ("circuit", 10, 1.6, 16) and t["length"] > 0
+    assert plan["stages"][2]["tracks"][1]["clockwise"] is True  # the direction is saved with the run
+    # A clockwise track is the same track mirrored: same length, the other way round
+    a, b = w.track("circuit 6"), w.track("circuit 6 · clockwise")
+    assert abs(a.length - b.length) < 1e-6 and np.allclose(b.center[:, 0], -a.center[:, 0])

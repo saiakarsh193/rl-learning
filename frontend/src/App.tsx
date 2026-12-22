@@ -1,0 +1,121 @@
+import { lazy, StrictMode, Suspense, useEffect, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { api, type Catalog, connect, useLab, watch } from "./core/api";
+import { ProjectView } from "./core/ProjectView";
+import { SandboxView } from "./core/Sandbox";
+import { Sidebar } from "./core/Sidebar";
+import "./styles.css";
+
+// Markdown + KaTeX are big and only needed on the Chapters tab.
+const Chapters = lazy(() => import("./core/Chapters").then((m) => ({ default: m.Chapters })));
+
+type Tab = "lab" | "chapters";
+const STORE_KEY = "rl-lab-selected";
+
+function App() {
+  const [tab, setTab] = useState<Tab>("lab");
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [chapter, setChapter] = useState<string>("lab");
+  const { library, watched, connected } = useLab();
+
+  useEffect(() => {
+    connect();
+    api.catalog().then(setCatalog, (e) => setLoadError(e.message));
+    const last = localStorage.getItem(STORE_KEY);
+    if (last) select(last);
+  }, []);
+
+  useEffect(() => {
+    watch(selected);
+    if (selected) localStorage.setItem(STORE_KEY, selected);
+    else localStorage.removeItem(STORE_KEY);
+  }, [selected]);
+
+  useEffect(() => {
+    if (!error) return;
+    const t = setTimeout(() => setError(null), 6000);
+    return () => clearTimeout(t);
+  }, [error]);
+
+  // Opening is a no-op for a project that's already open.
+  function select(id: string) {
+    setTab("lab");
+    const opening = id.startsWith("sandbox:") ? api.sandbox(id.slice(8)) : api.open(id);
+    opening.then(() => setSelected(id), (e) => {
+      setSelected(null);
+      if (!String(e.message).startsWith("no project")) setError(e.message);
+    });
+  }
+
+  function readChapter(slug: string) {
+    setChapter(slug);
+    setTab("chapters");
+  }
+
+  const device = catalog?.device;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand"><i />RL Lab</div>
+        <nav className="tabs">
+          {(["lab", "chapters"] as Tab[]).map((t) => (
+            <button key={t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
+              {{ lab: "Lab", chapters: "Chapters" }[t]}
+            </button>
+          ))}
+        </nav>
+        <div className="status">
+          {device && (
+            <span className="badge" title={device.note ?? ""}>
+              {device.cuda ? `GPU · ${device.gpu}` : device.torch ? "CPU · torch without CUDA" : "CPU · numpy"}
+            </span>
+          )}
+          <span className={`conn ${connected ? "ok" : ""}`}>{connected ? "live" : "connecting…"}</span>
+        </div>
+      </header>
+
+      {loadError && <div className="error banner">Can't reach the server: {loadError}. Is run.py running?</div>}
+      {error && <div className="error banner" onClick={() => setError(null)}>{error}</div>}
+
+      {catalog && tab === "lab" && (
+        <div className="lab">
+          <Sidebar catalog={catalog} selected={selected} onSelect={select} />
+          <main>
+            {selected?.startsWith("sandbox:") ? (
+              <SandboxView key={selected} scenario={selected.slice(8)} onError={setError} onChapter={readChapter} />
+            ) : watched && watched.id === selected ? (
+              <ProjectView view={watched} catalog={catalog} onError={setError}
+                onChapter={readChapter} />
+            ) : selected ? (
+              <div className="empty">Loading…</div>
+            ) : (
+              <div className="empty">
+                <h2>Pick a project</h2>
+                <p>
+                  Each scenario's projects are listed on the left. Not sure where to start? Read the{" "}
+                  <a onClick={() => readChapter("lab")}>overview chapter</a>.
+                </p>
+                {library.length === 0 && <p className="muted">No projects yet: start the server once to create them.</p>}
+              </div>
+            )}
+          </main>
+        </div>
+      )}
+      {catalog && tab === "chapters" && (
+        <Suspense fallback={<div className="empty">Loading chapters…</div>}>
+          <Chapters slug={chapter} onSlug={setChapter} onOpenProject={select} />
+        </Suspense>
+      )}
+    </div>
+  );
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);
