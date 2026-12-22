@@ -40,6 +40,8 @@ class Sandbox:
         self.lock = threading.RLock()
         self.entrants: list[dict] = []  # {run, policy, label, viz} or {run: "you"}
         self.learners: list[Any] = []  # one per entrant, None for the person
+        self.owns: list[Any] = []  # per entrant: a world with its run's own settings (None for the person)
+        self.views: list[Any] = []  # per entrant: shared world's observations -> its own, or None
         declared = SCENARIOS[scenario]["sandbox"]
         self.map = (declared.get("map") if isinstance(declared, dict) else None) or self.world.maps()["test"][0]
         self.speed = 1.0
@@ -88,13 +90,15 @@ class Sandbox:
                         "round_noun": noun, "outdated": meta["outdated"], "policies": policies})
         return out
 
-    def _load(self, run: str, policy) -> tuple[Any, dict]:
-        """A fresh learner holding one saved policy of one run, and the run's details."""
+    def _load(self, run: str, policy) -> tuple[Any, dict, Any]:
+        """A fresh learner holding one saved policy of one run, the run's details, and a world
+        built with the run's own settings (its inputs: how many sensors, how far they see)."""
         meta = self._meta(run)
         folder = self.store.root / self.scenario / meta["model"] / run.rsplit(".", 1)[1]
         cls = LEARNERS[meta["learner"]["key"]]
-        lc = meta["learner"]
-        learner = cls(self.world, resolve_params(cls.params, lc.get("active", lc.get("config"))), 0)
+        lc, wc = meta["learner"], meta["world"]
+        own = self.world_cls(resolve_params(self.world_cls.params, wc.get("active", wc.get("config"))), seed=0)
+        learner = cls(own, resolve_params(cls.params, lc.get("active", lc.get("config"))), 0)
         live = self.store.open.get(run)
         if policy == LATEST and live is not None:
             with live.lock:
@@ -115,9 +119,9 @@ class Sandbox:
         try:
             learner.load_state_dict(state)
         except (ValueError, KeyError) as e:
-            raise ValueError(f"{meta['name']} ({meta['model_name']}) was trained with different settings "
-                             f"or older code, so it can't drive here ({e})") from None
-        return learner, meta
+            raise ValueError(f"{meta['name']} ({meta['model_name']})'s saved network doesn't fit its own "
+                             f"settings: the code changed how it's built since ({e})") from None
+        return learner, meta, own
 
     # ------------------------------------------------------------ the race
     def setup(self, map_name: str | None = None, entrants: list[dict] | None = None,
@@ -131,20 +135,35 @@ class Sandbox:
                 want_human = human if human is not None else any(e["run"] == HUMAN for e in self.entrants)
                 if len(chosen) + want_human > MAX_ENTRANTS:
                     raise ValueError(f"at most {MAX_ENTRANTS} cars")
-                learners, lineup = [], []
+                learners, lineup, owns = [], [], []
                 for e in chosen:
                     policy = LATEST if e["policy"] in (LATEST, None) else int(e["policy"])
-                    learner, meta = self._load(e["run"], policy)
+                    learner, meta, own = self._load(e["run"], policy)
+                    owns.append(own)
                     cls = LEARNERS[meta["learner"]["key"]]
                     when = "now" if policy == LATEST else f"{cls.round_noun} {policy}"
                     model_name = meta["model_name"]
                     lineup.append({"run": e["run"], "policy": policy, "name": meta["name"], "model_name": model_name,
-                                   "label": f"{model_name} · {meta['name']} · {when}", "viz": cls.viz})
+                                   "label": f"{model_name} · {meta['name']} · {when}", "viz": cls.viz,
+                                   "obs_labels": list(own.obs_labels), "obs_groups": [list(g) for g in own.obs_groups]})
                     learners.append(learner)
                 if want_human:
                     lineup.append({"run": HUMAN, "policy": None, "name": "You", "label": "You", "viz": "none"})
                     learners.append(None)
-                self.entrants, self.learners = lineup, learners
+                # One world for every car: if they were trained with different sensors, it casts
+                # all of their rays, and each car reads only its own (see World.obs_view)
+                shared = self.world_cls.shared_config(self.world_config, [o.config for o in owns])
+                if shared != self.world.config:
+                    self.world = self.world_cls(shared, seed=0)
+                views = [self.world.obs_view(o) for o in owns]
+                for o, v, d in zip(owns, views, lineup):
+                    if v is None and o.observation_space.shape != self.world.observation_space.shape:
+                        raise ValueError(f"{d['label']} sees {o.observation_space.shape[0]} inputs and this world "
+                                         f"gives {self.world.observation_space.shape[0]}: it can't race here")
+                if want_human:
+                    owns.append(None)
+                    views.append(None)
+                self.entrants, self.learners, self.owns, self.views = lineup, learners, owns, views
             if map_name is not None:
                 self.map = map_name
             self.restart()
@@ -176,7 +195,8 @@ class Sandbox:
                 # its controls there as fast as they go, like every other car.
                 actions[i] = self.human_target
             else:
-                actions[i] = np.asarray(learner.act(self.obs[i:i + 1], False, 0)[0])[0]
+                obs = self.obs[i:i + 1] if self.views[i] is None else self.views[i](self.obs[i:i + 1])
+                actions[i] = np.asarray(learner.act(obs, False, 0)[0])[0]
         active = ~self.done
         step = self.world.step(actions)
         controls = getattr(self.world, "controls", None)
@@ -293,14 +313,16 @@ class Sandbox:
             learner = self.learners[f] if f < len(self.learners) else None
             brain = None
             if learner is not None:
-                brain = {"kind": self.entrants[f]["viz"], **learner.inspect(0, self.obs[f], False)}
+                obs = self.obs[f] if self.views[f] is None else self.views[f](self.obs[f:f + 1])[0]
+                brain = {"kind": self.entrants[f]["viz"], **learner.inspect(0, obs, False)}
             return jsonable({
                 "id": self.id, "running": self.running, "speed": self.speed, "map": self.map,
                 "t": self.t, "seconds": self.t * self.world.time_per_tick, "n": self.n,
                 "alive": int((~self.done).sum()) if self.entrants else 0,
                 "scores": self.scores, "done": self.done, "focus": f, "auto_focus": self.auto_focus,
                 "entrants": self.entrants, "labels": [e["label"] for e in self.entrants],
-                "world": self.world.render_state(f), "brain": brain, "results": self.results,
+                "world": self.world.render_state_as(f, self.owns[f]) if f < len(self.owns) and self.owns[f] is not None
+                else self.world.render_state(f), "brain": brain, "results": self.results,
                 "human": self.human_now if any(e["run"] == HUMAN for e in self.entrants) else None,
                 "human_driving": self._human_driving(),
                 "generation": self.generation, "spec_version": self.spec_version,

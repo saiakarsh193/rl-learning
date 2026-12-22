@@ -39,7 +39,6 @@ function tracePath(ctx: CanvasRenderingContext2D, path: number[][], sx: (x: numb
 }
 
 const shortLabel = (l: string) => l.replace(/^now \(.*\)$/, "now").replace("Neuroevolution", "Evo")
-  .replace(/ · Run (\d+)/, " #$1") // "PPO · Run 2 · now" -> "PPO #2 · now"
   .replace(/generation /, "gen ").replace(/episode /, "ep ").replace(/round /, "r");
 
 const C = {
@@ -60,6 +59,7 @@ type Spec = {
 type State = {
   x: number[]; y: number[]; heading: number[]; speed: number[]; done: boolean[]; finished: boolean[];
   laps: number[]; rays: number[]; trail: number[][]; t: number;
+  sensor_angles?: number[]; sensor_range?: number; // the selected car's own sensors, when they differ from the map's (sandbox)
   trails?: number[][][]; // every car's trail, for a small field (a sandbox race)
   slide?: number[]; braking?: boolean[]; finish_t?: number[]; lap_times?: number[]; total_laps?: number;
 };
@@ -172,12 +172,13 @@ export function TrackView({ spec, state, tags, focus, autoFocus, onSelect, size,
       const fy = sy(st.y[focus]);
       const h = st.heading[focus];
       if (!thumb && sensors && !st.done[focus] && st.rays) {
-        s.sensor_angles.forEach((a, k) => {
+        const range = st.sensor_range ?? s.sensor_range;
+        (st.sensor_angles ?? s.sensor_angles).forEach((a, k) => {
           const ang = h + a;
           const d = st.rays[k];
           const ex = sx(st.x[focus] + Math.cos(ang) * d);
           const ey = sy(st.y[focus] + Math.sin(ang) * d);
-          const near = d / s.sensor_range;
+          const near = d / range;
           const hit = near < 0.25 ? STATUS.critical : near < 0.5 ? STATUS.warning : "#7fd0ff";
           ctx.strokeStyle = withAlpha(hit, 0.85);
           ctx.lineWidth = 1.5;

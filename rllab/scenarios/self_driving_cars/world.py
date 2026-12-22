@@ -532,13 +532,15 @@ class RaceTrack(World):
 
     def __init__(self, config: dict, seed: int | None = None):
         super().__init__(config, seed)
-        self.angles = np.radians(SENSOR_ANGLES[config["sensors"]])
+        # "sensor_angles" (not a setting) is how the sandbox asks for the union of several layouts
+        self.sensor_degs = list(config.get("sensor_angles") or SENSOR_ANGLES[config["sensors"]])
+        self.angles = np.radians(self.sensor_degs)
         self.range = config["sensor_range"]
         n_obs = len(self.angles) + 5
         self.observation_space = Box((n_obs,), -1.0, 1.0)
         self.action_space = Box((3,), -1.0, 1.0)
         # A ray's angle from the nose; + is to the left (counter-clockwise, y up).
-        self.obs_labels = [sensor_name(a) for a in SENSOR_ANGLES[config["sensors"]]] + \
+        self.obs_labels = [sensor_name(a) for a in self.sensor_degs] + \
             ["speed", "slide", "steer", "throttle", "brake"]
         self.obs_groups = [("sensors", len(self.angles)), ("car", 2), ("controls", 3)]
         self._stages = stage_maps(config)
@@ -840,6 +842,41 @@ class RaceTrack(World):
                 "bounds": [*allpts.min(axis=0), *allpts.max(axis=0)], "width": self.config["width"],
                 "start": [*tr.center[0], tr.heading0], "length": tr.length,
                 "sensor_angles": self.angles, "sensor_range": self.range}
+
+    # ------------------------------------------------------------ sharing a track
+    @classmethod
+    def shared_config(cls, base: dict, configs: list[dict]) -> dict:
+        """Cars with different sensor layouts in one race: cast every angle any of them uses,
+        as far as the longest-sighted one sees. Each car then reads only its own rays."""
+        degs = sorted({d for c in configs for d in (c.get("sensor_angles") or SENSOR_ANGLES[c["sensors"]])})
+        rng = max([c["sensor_range"] for c in configs], default=base["sensor_range"])
+        if degs == list(SENSOR_ANGLES[base["sensors"]]) and rng == base["sensor_range"] or not configs:
+            return base
+        return {**base, "sensor_angles": degs, "sensor_range": rng}
+
+    def _ray_subset(self, own: "RaceTrack") -> list[int] | None:
+        if own.sensor_degs == self.sensor_degs and own.range == self.range:
+            return None
+        return [self.sensor_degs.index(d) for d in own.sensor_degs]
+
+    def obs_view(self, own: "RaceTrack"):
+        idx = self._ray_subset(own)
+        if idx is None:
+            return None
+        k, rng = len(self.sensor_degs), own.range
+
+        def view(obs: np.ndarray) -> np.ndarray:
+            dist = obs[:, :k][:, idx] * self.range  # this world's rays, back in metres
+            return np.concatenate([np.minimum(dist, rng) / rng, obs[:, k:]], axis=1)
+        return view
+
+    def render_state_as(self, focus: int, own: "RaceTrack") -> dict:
+        state = self.render_state(focus)
+        idx = self._ray_subset(own)
+        if idx is not None:  # draw only the rays this car has, as far as it sees
+            state["rays"] = np.minimum(np.asarray(state["rays"])[idx], own.range)
+            state["sensor_angles"], state["sensor_range"] = own.angles, own.range
+        return state
 
     def render_state(self, focus: int) -> dict:
         """The watched track's cars; focus is an index among them."""

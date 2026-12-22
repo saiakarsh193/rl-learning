@@ -205,7 +205,10 @@ export type SandboxInfo = {
 export type SandboxSnap = {
   id: string; running: boolean; speed: number; map: string; t: number; seconds: number; n: number; alive: number;
   scores: number[]; done: boolean[]; focus: number; auto_focus: boolean;
-  entrants: { run: string; policy: Policy | null; name: string; label: string; viz: string }[];
+  entrants: {
+    run: string; policy: Policy | null; name: string; label: string; viz: string;
+    obs_labels?: string[]; obs_groups?: [string, number][]; // what this car's network sees (its run's sensors)
+  }[];
   labels: string[]; world: any; brain: any; human: number[] | null; human_driving?: boolean; generation: number; spec_version: number;
   results: { index: number; label: string; run: string; success: boolean; time: number | null; score: number; event: string | null }[] | null;
 };

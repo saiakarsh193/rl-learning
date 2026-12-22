@@ -808,3 +808,13 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; margin-right: 3p
 .nr-model.on { border-color: var(--accent); box-shadow: var(--ring); color: var(--ink); }
 .nr-model small { font-size: 11.5px; }
 .nr-input { width: 100%; }
+
+.sb-run { display: flex; align-items: center; gap: 6px; padding: 8px 10px !important; cursor: pointer; }
+.sb-run:hover { background: var(--surface-3); }
+.sb-run b { font-size: 13px; }
+.sb-caret { display: inline-flex; color: var(--ink-3); transition: transform 0.12s; }
+.sb-model.open .sb-caret { transform: rotate(90deg); }
+.sb-spacer { flex: 1; }
+.sb-now { height: 24px; padding: 0 8px; font-size: 11.5px; }
+.sb-run .sb-n { min-width: 16px; height: 16px; border-radius: 8px; background: var(--accent); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 10px; }

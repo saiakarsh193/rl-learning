@@ -208,6 +208,22 @@ class World(ABC):
     def render_state(self, focus: int) -> dict:
         return {}
 
+    # Agents trained with different settings in one world (the sandbox): the world is built
+    # from a config that can serve all of them, and each agent sees it through its own view.
+    @classmethod
+    def shared_config(cls, base: dict, configs: list[dict]) -> dict:
+        """A config whose observations every one of `configs` can be derived from."""
+        return base
+
+    def obs_view(self, own: "World"):
+        """A function turning this world's observations into what an agent trained in a world
+        like `own` expects, or None if they're already the same."""
+        return None
+
+    def render_state_as(self, focus: int, own: "World") -> dict:
+        """render_state, as the focused agent (trained in a world like `own`) sees it."""
+        return self.render_state(focus)
+
     @classmethod
     def describe(cls) -> dict:
         return {"key": cls.key, "title": cls.title, "description": cls.description,

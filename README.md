@@ -1,4 +1,4 @@
-# RL Lab
+# RL Learning Lab
 
 A visualization-first lab for learning machines. Train agents from scratch and watch
 them in one simulation: a whole population of cars on a track, a team of explorers in a

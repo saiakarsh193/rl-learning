@@ -66,6 +66,12 @@ export function SandboxView({ scenario, onError, onChapter }: Props) {
           </div>
           <ModelPicker options={info.options} lineup={lineup} full={snap.entrants.length >= info.max_entrants}
             onAdd={(e) => setup({ entrants: [...lineup, e] })} />
+          {lineup.length > 0 && (
+            <button className="btn ghost small" disabled={busy} onClick={() => setup({ entrants: [] })}
+              title="Take every model's car off the grid (your own car stays if you're driving)">
+              <Icon name="trash" size={12} /> Clear lineup
+            </button>
+          )}
           <div className="sb-you">
             <Toggle checked={human} onChange={(v) => setup({ human: v })} label="Drive a car yourself" />
           </div>
@@ -295,6 +301,13 @@ function ModelPicker({ options, lineup, full, onAdd }: {
   const lo = Math.min(0, ...all);
   const hi = Math.max(lo + 1e-9, ...all);
   const count = (r: string, p: Policy) => lineup.filter((e) => e.run === r && e.policy === p).length;
+  // Runs start folded: with many runs and many saved generations, a flat list is unusable
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const toggle = (run: string) => setExpanded((prev) => {
+    const next = new Set(prev);
+    if (next.has(run)) next.delete(run); else next.add(run);
+    return next;
+  });
   return (
     <div className="gp" ref={box}>
       <button className={`btn secondary small ${open ? "on" : ""}`} onClick={() => setOpen(!open)} disabled={full}>
@@ -303,29 +316,47 @@ function ModelPicker({ options, lineup, full, onAdd }: {
       {open && (
         <div className="gp-panel sb-panel" role="menu">
           {options.length === 0 && <p className="muted small gp-empty">No runs yet: start one from the sidebar.</p>}
-          {options.map((o) => (
-            <div key={o.run} className="sb-model">
-              <header>
-                <b>{o.name}</b><span className="model-chip"><i />{o.model_name}</span>
-                {o.outdated.length > 0 && <span className="old-chip" title={o.outdated.join(", ")}>older code</span>}
-              </header>
-              {o.policies.length === 0 && <p className="muted small gp-empty">Nothing saved yet: train it first.</p>}
-              <div className="gp-list">
-                {o.policies.map((p) => {
-                  const n = count(o.run, p.policy);
-                  return (
-                    <button key={String(p.policy)} className="gp-row" disabled={full}
-                      onClick={() => { onAdd({ run: o.run, policy: p.policy }); }}>
-                      <span className="gp-check">{n > 0 && <b className="sb-n">{n}</b>}</span>
-                      <span className="gp-name">{p.label}</span>
-                      <span className="gp-bar">{p.best !== null && <i style={{ width: `${((p.best - lo) / (hi - lo)) * 100}%` }} />}</span>
-                      <span className="gp-score">{p.best !== null ? fmt(p.best, 2) : "–"}</span>
+          {options.map((o) => {
+            const now = o.policies.find((p) => p.policy === "latest");
+            const inLineup = lineup.filter((e) => e.run === o.run).length;
+            const isOpen = expanded.has(o.run);
+            return (
+              <div key={o.run} className={`sb-model ${isOpen ? "open" : ""}`}>
+                {/* The run's row: click to see every saved generation; "now" adds its latest at once */}
+                <header className="sb-run" onClick={() => toggle(o.run)} title={isOpen ? "Hide its saved generations" : "Show its saved generations"}>
+                  <span className="sb-caret"><Icon name="chevron" size={12} /></span>
+                  <b>{o.name}</b><span className="model-chip"><i />{o.model_name}</span>
+                  {o.outdated.length > 0 && <span className="old-chip" title={o.outdated.join(", ")}>older code</span>}
+                  {inLineup > 0 && <b className="sb-n" title="Cars of this run in the lineup">{inLineup}</b>}
+                  <span className="sb-spacer" />
+                  {now ? (
+                    <button className="btn secondary small sb-now" disabled={full}
+                      title={`Add ${o.name} as it is now (${now.label}), best ${now.best !== null ? fmt(now.best, 2) : "–"}`}
+                      onClick={(ev) => { ev.stopPropagation(); onAdd({ run: o.run, policy: now.policy }); }}>
+                      <Icon name="plus" size={11} /> now
                     </button>
-                  );
-                })}
+                  ) : <span className="muted small">not trained</span>}
+                </header>
+                {isOpen && (
+                  <div className="gp-list">
+                    {o.policies.length === 0 && <p className="muted small gp-empty">Nothing saved yet: train it first.</p>}
+                    {o.policies.map((p) => {
+                      const n = count(o.run, p.policy);
+                      return (
+                        <button key={String(p.policy)} className="gp-row" disabled={full}
+                          onClick={() => { onAdd({ run: o.run, policy: p.policy }); }}>
+                          <span className="gp-check">{n > 0 && <b className="sb-n">{n}</b>}</span>
+                          <span className="gp-name">{p.label}</span>
+                          <span className="gp-bar">{p.best !== null && <i style={{ width: `${((p.best - lo) / (hi - lo)) * 100}%` }} />}</span>
+                          <span className="gp-score">{p.best !== null ? fmt(p.best, 2) : "–"}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>
@@ -379,7 +410,8 @@ function FocusBrain({ info, snap, spec }: { info: SandboxInfo; snap: SandboxSnap
   return (
     <>
       <header className="card-head"><div><h3>{e.label}</h3><p>its network, live</p></div></header>
-      <Brain info={info as any} snap={snap as any} spec={spec} />
+      <Brain info={{ ...info, obs_labels: e.obs_labels ?? info.obs_labels, obs_groups: e.obs_groups ?? info.obs_groups } as any}
+        snap={snap as any} spec={spec} />
     </>
   );
 }
