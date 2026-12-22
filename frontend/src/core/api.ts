@@ -37,7 +37,8 @@ export type Config = Record<string, number | string | boolean>;
 /** A scenario (rllab/scenarios/<key>/) and the projects it defines in code. */
 export type Scenario = {
   key: string; title: string; summary: string; order: number;
-  projects: { key: string; name: string; subtitle?: string; description?: string }[];
+  models: { key: string; name: string; learner: string; subtitle?: string; description?: string }[];
+  sandbox?: unknown;
 };
 
 export type Device = { torch: string | null; device: string; cuda: boolean; gpu: string | null; note: string | null };
@@ -83,6 +84,8 @@ export const STATUS_LABEL: Record<ProjectStatus, string> = {
 /** A project as saved on disk (the project list). */
 export type ProjectMeta = {
   id: string; name: string; scenario: string | null; subtitle: string; description: string;
+  model: string; model_name: string; // the declared model this is a run of
+  versions: { world: number; learner: number }; outdated: string[]; // code changed since it was trained
   created: number; updated: number; seed: number | null; speed: number;
   world: { key: string; title: string; config: Config; plan?: { stages: { stage: number; title: string }[] } };
   learner: { key: string; title: string; config: Config; viz: string; round_noun: string };
@@ -173,6 +176,10 @@ export const api = {
   open: (id: string) => post<ProjectInfo>(`/api/projects/${id}/open`),
   close: (id: string) => post(`/api/projects/${id}/close`),
   save: (id: string) => post(`/api/projects/${id}/save`),
+  newRun: (body: { scenario: string; model: string; name?: string; copy_from?: string | null }) =>
+    post<ProjectInfo>("/api/runs", body),
+  rename: (id: string, name: string) => post(`/api/projects/${id}/rename`, { name }),
+  remove: (id: string) => fetch(`/api/projects/${id}`, { method: "DELETE" }).then((r) => json(r)),
   evaluate: (id: string, policy: Policy = "latest") => post<EvalResult>(`/api/projects/${id}/evaluate?policy=${policy}`),
   evals: (id: string) => get<EvalResult[]>(`/api/projects/${id}/evals`),
   chapters: () => get<Chapter[]>("/api/chapters"),
@@ -185,9 +192,9 @@ export const api = {
 };
 
 // ================================================================ sandbox
-export type Entrant = { model: string; policy: Policy | null };
+export type Entrant = { run: string; policy: Policy | null }; // run "you": the person at the keyboard
 export type SandboxOption = {
-  model: string; name: string; subtitle: string; learner: string; round_noun: string;
+  run: string; name: string; model: string; model_name: string; learner: string; round_noun: string; outdated: string[];
   policies: { policy: Policy; label: string; round: number; best: number | null }[];
 };
 export type SandboxInfo = {
@@ -198,9 +205,9 @@ export type SandboxInfo = {
 export type SandboxSnap = {
   id: string; running: boolean; speed: number; map: string; t: number; seconds: number; n: number; alive: number;
   scores: number[]; done: boolean[]; focus: number; auto_focus: boolean;
-  entrants: { model: string; policy: Policy | null; name: string; label: string; viz: string }[];
+  entrants: { run: string; policy: Policy | null; name: string; label: string; viz: string }[];
   labels: string[]; world: any; brain: any; human: number[] | null; human_driving?: boolean; generation: number; spec_version: number;
-  results: { index: number; label: string; model: string; success: boolean; time: number | null; score: number; event: string | null }[] | null;
+  results: { index: number; label: string; run: string; success: boolean; time: number | null; score: number; event: string | null }[] | null;
 };
 
 // ================================================================ live store

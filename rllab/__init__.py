@@ -9,5 +9,5 @@ core/          shared by every scenario
 scenarios/     one self-contained folder per scenario (racing, maze, ...):
                its world(s), its chapter, and the projects it defines
 
-Run data lives outside the code, in data/<scenario>/<project>/.
+Run data lives outside the code, in data/<scenario>/<model>/<run>/.
 """

@@ -35,9 +35,27 @@ There are two kinds, linked both ways:
 Read a project chapter for the story, and follow its links into a model chapter for how
 the technique really works. This chapter is the common ground they all stand on.
 
-## A model's run
+## Runs
 
-Each model has two modes, switched at the top of its page.
+A scenario declares its **models** in code (Neuroevolution, PPO...). A **run** is one
+training of one model: its own settings, learning curve, saved generations and tests.
+A model can have any number of runs, so you can keep a good run and try a variation
+next to it. The sidebar lists each scenario's runs, newest first, each labelled with
+its model. *New run* starts one, from the model's settings in code or copied from
+another run of the same model, untrained and paused. The pencil next to a run's name
+renames it, and the bin deletes it and everything it saved.
+
+A run remembers the **version** of the world and the learner it was trained on. When
+the code changes how the same settings behave (the physics, the scoring, what an
+input means, the network's shape), that version goes up, and older runs are marked
+*trained on older code*. They still open, test and race, but their numbers came from
+older behaviour: reset the run, or start a new one, to train on today's code. Changes
+that only add a setting, or a new option for one, don't need a new version: each run
+keeps its own settings.
+
+## A run's two modes
+
+Each run has two modes, switched at the top of its page.
 
 **Train** is the whole population learning on the training maps.
 
@@ -208,25 +226,24 @@ frontend/src/
   core/                       app shell, model page, sandbox page, charts, controls,
                               chapters, learners/ (brain panels: qtable, network + PPO)
   scenarios/<name>/view.tsx   how each scenario's world is drawn
-data/<scenario>/<model>/      each model's run data (see below)
+data/<scenario>/<model>/<run>/  each run's data (see below)
 ```
 
 ### Run data
 
-Code and data live apart. Everything a model's run produces is in one folder,
-`data/<scenario>/<model>/`, for example `data/self-driving-cars/ppo/`:
+Code and data live apart. Everything a run produces is in one folder,
+`data/<scenario>/<model>/<run>/`, for example `data/self-driving-cars/ppo/run-2/`:
 
 ```
-project.json      configs, stop conditions, counters, the list of snapshots
+project.json      name, model, code versions, configs, stop conditions, counters, snapshots
 rounds.jsonl      one line per round: the learning curve
 checkpoint.npz    the learner as it is now (Q-table, population of networks...)
 evals.json        evaluations and their results
 snapshots/        the learner every N rounds: round-000010.npz, ...
 ```
 
-Copy the folder to another machine and the run resumes there. Delete it and the model
-starts again, untrained, the next time the server starts. The sandbox only reads these
-folders.
+Copy the folder to another machine and the run resumes there, as long as the code there
+knows its model. The sandbox only reads these folders.
 
 ### A world
 
@@ -280,8 +297,8 @@ It sets `self.population`, which is how many agents it wants in the world.
 1. A folder `rllab/scenarios/<name>/` with `world.py` (the world) and `__init__.py`,
    which imports it and declares `SCENARIO = {"title", "summary", "order", "models": [...]}`,
    plus `"sandbox": True` if its models should race each other. Each model names a world,
-   a learner, their configs and stop conditions. The server creates any declared model
-   that isn't in `data/` yet. A learner the scenario needs goes in `core/learners/`, with
+   a learner, their configs and stop conditions. Each one gets runs from
+   *New run* in the sidebar. A learner the scenario needs goes in `core/learners/`, with
    a `<name>.md` chapter next to it (front matter `kind: model`, `learner: <key>`).
 2. `frontend/src/scenarios/<name>/view.tsx` to draw the world, registered in
    `scenarios/index.ts`. Until then, a raw JSON view stands in.

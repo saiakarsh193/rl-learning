@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from rllab.core import SCENARIOS, catalog, declared_projects, load_plugins
+from rllab.core import SCENARIOS, catalog, load_plugins
 from rllab.core.base import device_info
 from rllab.core.project import ROOT, RUN_PARAMS, STOP_PARAMS, ProjectStore
 from rllab.core.sandbox import Sandbox
@@ -96,7 +96,6 @@ def _read_chapter(slug: str, path: Path, extra: dict) -> dict:
 # ================================================================ app
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    store.ensure_declared(declared_projects())
     yield
     for sb in sandboxes.values():
         sb.close()
@@ -116,6 +115,17 @@ class Control(BaseModel):
     policies: list[int | str] | None = None  # run mode: "latest" and/or snapshot rounds
     play: bool = False  # run mode: start at once instead of waiting for Play
     focus: int | None = None  # None / -1 = follow the leader
+
+
+class NewRun(BaseModel):
+    scenario: str
+    model: str
+    name: str = ""
+    copy_from: str | None = None  # a run of the same model whose settings to start from
+
+
+class Rename(BaseModel):
+    name: str
 
 
 class ConfigUpdate(BaseModel):
@@ -188,6 +198,28 @@ def open_project(pid: str):
         raise HTTPException(400, f"can't open {pid}: {e}") from None
 
 
+@app.post("/api/runs")
+def new_run(body: NewRun):
+    """A new run of a declared model, opened and paused."""
+    try:
+        return store.new_run(body.scenario, body.model, body.name, body.copy_from).info()
+    except KeyError as e:
+        raise HTTPException(404, f"no model or run {e}") from None
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+
+
+@app.post("/api/projects/{pid}/rename")
+def rename_run(pid: str, body: Rename):
+    try:
+        store.rename(pid, body.name)
+    except KeyError:
+        raise HTTPException(404, f"no run {pid}") from None
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"ok": True}
+
+
 @app.post("/api/projects/{pid}/save")
 def save_project(pid: str):
     _open(pid).save()
@@ -257,7 +289,7 @@ def chapter_image(slug: str, name: str):
 # ================================================================ sandbox
 class SandboxSetup(BaseModel):
     map: str | None = None
-    entrants: list[dict[str, Any]] | None = None  # [{model, policy: "latest" | round}]
+    entrants: list[dict[str, Any]] | None = None  # [{run, policy: "latest" | round}]
     human: bool | None = None
 
 

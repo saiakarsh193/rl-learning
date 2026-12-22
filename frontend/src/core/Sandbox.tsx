@@ -32,8 +32,8 @@ export function SandboxView({ scenario, onError, onChapter }: Props) {
     setBusy(true);
     api.sandboxSetup(scenario, body).catch((e) => onError(e.message)).finally(() => setBusy(false));
   };
-  const lineup: Entrant[] = snap.entrants.filter((e) => e.model !== "you").map((e) => ({ model: e.model, policy: e.policy }));
-  const human = snap.entrants.some((e) => e.model === "you");
+  const lineup: Entrant[] = snap.entrants.filter((e) => e.run !== "you").map((e) => ({ run: e.run, policy: e.policy }));
+  const human = snap.entrants.some((e) => e.run === "you");
 
   return (
     <div className="project sandbox">
@@ -54,9 +54,9 @@ export function SandboxView({ scenario, onError, onChapter }: Props) {
           <div className="lineup-pool">
             {snap.entrants.length === 0 && <span className="muted small">No cars yet: add some saved models.</span>}
             {snap.entrants.map((e, i) => (
-              <span key={i} className={`lineup-chip ${e.model === "you" ? "you" : ""}`}>
+              <span key={i} className={`lineup-chip ${e.run === "you" ? "you" : ""}`}>
                 {e.label}
-                <button aria-label={`Remove ${e.label}`} onClick={() => e.model === "you"
+                <button aria-label={`Remove ${e.label}`} onClick={() => e.run === "you"
                   ? setup({ human: false })
                   : setup({ entrants: lineup.filter((_, j) => j !== i) })}>
                   <Icon name="close" size={11} />
@@ -277,7 +277,7 @@ function TrackHelp({ style }: { style: string }) {
   );
 }
 
-/** Pick saved policies from every model: grouped by model, newest first, with their score. */
+/** Pick saved policies from every run: grouped by run (labelled with its model), newest first, with their score. */
 function ModelPicker({ options, lineup, full, onAdd }: {
   options: SandboxOption[]; lineup: Entrant[]; full: boolean; onAdd: (e: Entrant) => void;
 }) {
@@ -294,7 +294,7 @@ function ModelPicker({ options, lineup, full, onAdd }: {
   const all = options.flatMap((o) => o.policies.map((p) => p.best ?? 0));
   const lo = Math.min(0, ...all);
   const hi = Math.max(lo + 1e-9, ...all);
-  const count = (m: string, p: Policy) => lineup.filter((e) => e.model === m && e.policy === p).length;
+  const count = (r: string, p: Policy) => lineup.filter((e) => e.run === r && e.policy === p).length;
   return (
     <div className="gp" ref={box}>
       <button className={`btn secondary small ${open ? "on" : ""}`} onClick={() => setOpen(!open)} disabled={full}>
@@ -302,16 +302,20 @@ function ModelPicker({ options, lineup, full, onAdd }: {
       </button>
       {open && (
         <div className="gp-panel sb-panel" role="menu">
+          {options.length === 0 && <p className="muted small gp-empty">No runs yet: start one from the sidebar.</p>}
           {options.map((o) => (
-            <div key={o.model} className="sb-model">
-              <header><b>{o.name}</b><span>{o.subtitle}</span></header>
+            <div key={o.run} className="sb-model">
+              <header>
+                <b>{o.name}</b><span className="model-chip"><i />{o.model_name}</span>
+                {o.outdated.length > 0 && <span className="old-chip" title={o.outdated.join(", ")}>older code</span>}
+              </header>
               {o.policies.length === 0 && <p className="muted small gp-empty">Nothing saved yet: train it first.</p>}
               <div className="gp-list">
                 {o.policies.map((p) => {
-                  const n = count(o.model, p.policy);
+                  const n = count(o.run, p.policy);
                   return (
                     <button key={String(p.policy)} className="gp-row" disabled={full}
-                      onClick={() => { onAdd({ model: o.model, policy: p.policy }); }}>
+                      onClick={() => { onAdd({ run: o.run, policy: p.policy }); }}>
                       <span className="gp-check">{n > 0 && <b className="sb-n">{n}</b>}</span>
                       <span className="gp-name">{p.label}</span>
                       <span className="gp-bar">{p.best !== null && <i style={{ width: `${((p.best - lo) / (hi - lo)) * 100}%` }} />}</span>
@@ -349,7 +353,7 @@ function Results({ snap }: { snap: SandboxSnap }) {
 function FocusBrain({ info, snap, spec }: { info: SandboxInfo; snap: SandboxSnap; spec: any }) {
   const e = snap.entrants[snap.focus];
   if (!e) return <div className="brain muted">Add cars to the lineup, then start the race.</div>;
-  if (e.model === "you") {
+  if (e.run === "you") {
     const h = snap.human ?? [0, 0, 0];
     return (
       <div className="brain">

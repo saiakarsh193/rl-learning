@@ -5,17 +5,21 @@ them in one simulation: a whole population of cars on a track, a team of explore
 maze. Click any agent to open its brain: its neural network firing live, or its Q-table
 and the update it just made, with real numbers.
 
+![A PPO run driving a circuit it never trained on, with its policy network live on the right](images/test-mode.jpg)
+
 The lab is organised into **projects** (scenarios: a maze, self-driving cars, ...). Each
 is a self-contained folder with its world, the **models** that learn it, and a chapter that
 explains it; shared code (the interfaces, the training loop, learners any scenario can
 use, each with a chapter of its own) lives in `core`.
 
-Every model has its own run: start it, pause it, close it, open it again tomorrow. It
-stops by itself when it is solved, hits a round limit, or stops improving. Then test it on
+Each model can have any number of **runs**: start one, pause it, close it, open it again
+tomorrow, or start another next to it with one setting changed. A run stops by itself when it is solved, hits a round limit, or stops improving. Then test it on
 maps it has never seen, to tell a learned skill from a memorized map, and race saved
 earlier generations against it to see the progress. Every run is timed (faster is
 better): each map keeps its record finish. A project's **Sandbox** races saved models
-from any of its models on a fresh track, with a car you drive yourself.
+from any of its runs on a fresh track, with a car you drive yourself.
+
+![The sandbox: two PPO and two Neuroevolution policies racing on a custom circuit](images/sandbox-race.jpg)
 
 The **Chapters** tab opens on an overview, then has a chapter per project (what it does)
 and per model (how the technique works, with examples), linked both ways.
@@ -131,14 +135,16 @@ frontend/src/
   core/                       api, model page, sandbox page, sidebar, charts, controls,
                               chapters, learners/ (brain panels)
   scenarios/<name>/view.tsx   how each scenario's world is drawn (registered in scenarios/index.ts)
-data/<scenario>/<model>/      each model's run data (not in git): project.json,
+data/<scenario>/<model>/<run>/  each run's data (not in git): project.json,
                               rounds.jsonl, checkpoint.npz, evals.json, snapshots/
-                              e.g. data/self-driving-cars/ppo/
+                              e.g. data/self-driving-cars/ppo/run-2/
 ```
 
-Models are defined in code, not in the UI: each scenario's `SCENARIO["models"]` lists
-them, and the server creates any that aren't in `data/` yet. A model's folder is
-self-contained, so it can be copied to another machine and resumed there.
+Models are defined in code: each scenario's `SCENARIO["models"]` lists them. Runs are
+made in the UI: each model can have any number of runs (*New run* in the sidebar), each
+with its own settings, history and saved generations, and each run records the code
+version it was trained on. A run's folder is self-contained, so it can be copied to
+another machine and resumed there.
 
 To add a scenario, see the recipe at the end of
 [rllab/core/chapter.md](rllab/core/chapter.md).

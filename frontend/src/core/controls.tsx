@@ -16,6 +16,8 @@ const PATHS: Record<string, ReactNode> = {
   cross: <><path d="M7 7l10 10" /><path d="M17 7L7 17" /></>,
   train: <><path d="M3 17l5-5 4 4 8-9" /><path d="M15 7h5v5" /></>,
   test: <><path d="M9 3h6" /><path d="M10 3v6.5L4.8 18.2A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.7-2.8L14 9.5V3" /><path d="M7.5 14h9" /></>,
+  trash: <><path d="M4 7h16" /><path d="M9 7V4h6v3" /><path d="M6 7l1 13h10l1-13" /></>,
+  pencil: <><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></>,
   plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
   save: <><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z" /><path d="M8 3v5h7V3" /><rect x="8" y="13" width="8" height="5" rx="1" /></>,
   book: <><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z" /><path d="M4 21V5" /></>,

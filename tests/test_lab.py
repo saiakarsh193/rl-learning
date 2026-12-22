@@ -260,33 +260,41 @@ def test_snapshots_bring_back_earlier_rounds(tmp_path):
     store.shutdown()
 
 
-def test_declared_projects_are_created_once(tmp_path):
-    from rllab.core import declared_projects
+def test_runs_of_a_model(tmp_path):
+    """A model can have many runs: each its own folder, name and settings; rename and delete work."""
     store = ProjectStore(tmp_path)
-    declared = declared_projects()
-    ids = {f"{d['scenario']}.{d['key']}" for d in declared}
-    assert ids >= {"self-driving-cars.neuroevolution", "self-driving-cars.ppo", "maze.q-learning"}
-    made = store.ensure_declared(declared)
-    assert set(made) == ids and not store.open
-    for model in ("neuroevolution", "ppo"):  # data/<scenario>/<model>/
-        assert (tmp_path / "self-driving-cars" / model / "project.json").exists()
-    assert store.ensure_declared(declared) == []  # already there
+    assert store.list() == []  # nothing is created until asked
+    a = store.new_run("self-driving-cars", "ppo")
+    assert a.id == "self-driving-cars.ppo.run-1" and a.name == "Run 1" and a.model_name == "PPO"
+    assert (tmp_path / "self-driving-cars" / "ppo" / "run-1" / "project.json").exists()
+    a.update_config(world={"laps": 3})
+    b = store.new_run("self-driving-cars", "ppo", "Three laps", copy_from=a.id)
+    assert b.id.endswith("run-2") and b.name == "Three laps" and b.world_config["laps"] == 3
+    c = store.new_run("self-driving-cars", "ppo")
+    assert c.world_config["laps"] == 2  # the model's own defaults
     with pytest.raises(ValueError):
-        store.create("Again", "maze", "random", key="q-learning", scenario="maze")
+        store.new_run("self-driving-cars", "neuroevolution", copy_from=a.id)  # another model's settings
+    with pytest.raises(KeyError):
+        store.new_run("self-driving-cars", "nope")
+    store.rename(a.id, "Baseline")
+    store.close(a.id)
+    assert next(m for m in store.list() if m["id"] == a.id)["name"] == "Baseline"
+    store.delete(c.id)
+    assert {m["id"] for m in store.list()} == {a.id, b.id}
+    assert a.outdated() == []
+    store.shutdown()
 
 
 def test_settings_are_saved_and_defaults_come_from_code(tmp_path):
-    from rllab.core import declared_projects
     store = ProjectStore(tmp_path)
-    store.ensure_declared(declared_projects())
-    p = store.resume("self-driving-cars.neuroevolution")
+    p = store.new_run("self-driving-cars", "neuroevolution")
     d = p.defaults()
     assert d["world"]["sensors"] == "15" and d["world"]["stage1_rounds"] == 10
     assert d["learner"]["population"] == 50 and d["stop"]["patience"] == 0
     assert d["run"]["snapshot_every"] == 10
     p.update_config(world={"laps": 3}, learner={"hidden": 4}, stop={"patience": 7}, run={"snapshot_every": 5})
     store.close(p.id)
-    p = store.resume("self-driving-cars.neuroevolution")  # every change survives a reopen
+    p = store.resume(p.id)  # every change survives a reopen
     assert p.world_config["laps"] == 3 and p.learner_config["hidden"] == 4
     assert p.stop["patience"] == 7 and p.run_params["snapshot_every"] == 5
     assert p.info()["defaults"]["world"]["laps"] == 2  # defaults stay what the code says
@@ -316,18 +324,17 @@ def test_api_and_stream(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from backend import server
-    from rllab.core import declared_projects
 
     monkeypatch.setattr(server, "store", ProjectStore(tmp_path))
-    server.store.ensure_declared(declared_projects())
     c = TestClient(server.app)
     cat = c.get("/api/catalog").json()
     assert {w["key"] for w in cat["worlds"]} == {"maze", "track"}
     assert next(l for l in cat["learners"] if l["key"] == "neuroevolution")["worlds"] == ["track"]
     assert [sc["key"] for sc in cat["scenarios"]] == ["maze", "self-driving-cars"] and cat["run_params"]
-    assert c.post("/api/projects", json={}).status_code in (404, 405)  # projects come from code
+    assert c.post("/api/runs", json={"scenario": "self-driving-cars", "model": "nope"}).status_code == 404
 
-    pid = "self-driving-cars.neuroevolution"
+    pid = c.post("/api/runs", json={"scenario": "self-driving-cars", "model": "neuroevolution"}).json()["id"]
+    assert pid == "self-driving-cars.neuroevolution.run-1"
     info = c.post(f"/api/projects/{pid}/open").json()
     assert info["scenario"] == "self-driving-cars" and info["run"]["snapshot_every"] == 10
     assert info["maps"]["test"] == [f"circuit {i}" for i in range(1, 6)]
@@ -366,7 +373,7 @@ def test_api_and_stream(tmp_path, monkeypatch):
     ppo = c.get("/api/chapters/ppo").json()  # a model chapter links the models that use it
     assert [p["id"] for p in ppo["projects"]] == ["self-driving-cars.ppo"] and "clip" in ppo["body"]
     racing = c.get("/api/chapters/self-driving-cars").json()
-    assert racing["projects"][0]["id"] == pid and "neural network" in racing["body"]
+    assert racing["projects"][0]["id"] == "self-driving-cars.neuroevolution" and "neural network" in racing["body"]
     assert c.get("/api/chapters/nope").status_code == 404
 
 
@@ -417,22 +424,21 @@ def test_ppo_learns_and_saves():
 
 # ================================================================ sandbox
 def test_sandbox_races_saved_models_and_a_person(tmp_path):
-    from rllab.core import declared_projects
     from rllab.core.sandbox import Sandbox
     store = ProjectStore(tmp_path)
-    store.ensure_declared(declared_projects())
-    p = store.resume("self-driving-cars.neuroevolution")
+    p = store.new_run("self-driving-cars", "neuroevolution")
+    evo = p.id
+    ppo = store.new_run("self-driving-cars", "ppo").id
     p.update_config(learner={"population": 6})
     p.reset()
     p.step(5)
     store.shutdown()
     sb = Sandbox("self-driving-cars", store)
     try:
-        opts = {o["model"]: o for o in sb.options()}
-        assert set(opts) == {"neuroevolution", "ppo"} and opts["neuroevolution"]["policies"][0]["policy"] == "latest"
-        sb.setup("circuit 777", [{"model": "neuroevolution", "policy": "latest"}, {"model": "ppo", "policy": "latest"}],
-                 human=True)
-        assert [e["model"] for e in sb.entrants] == ["neuroevolution", "ppo", "you"] and sb.n == 3
+        opts = {o["run"]: o for o in sb.options()}
+        assert set(opts) == {evo, ppo} and opts[evo]["policies"][0]["policy"] == "latest"
+        sb.setup("circuit 777", [{"run": evo, "policy": "latest"}, {"run": ppo, "policy": "latest"}], human=True)
+        assert [e["run"] for e in sb.entrants] == [evo, ppo, "you"] and sb.n == 3
         sb.drive(1, 1, 0)  # full left, full throttle
         with sb.lock:
             for _ in range(10):
@@ -441,9 +447,9 @@ def test_sandbox_races_saved_models_and_a_person(tmp_path):
         snap = sb.snapshot()
         assert snap["labels"][2] == "You" and snap["map"] == "circuit 777"
         with pytest.raises(ValueError):
-            sb.setup(entrants=[{"model": "neuroevolution", "policy": 12345}])
+            sb.setup(entrants=[{"run": evo, "policy": 12345}])
         with pytest.raises(ValueError):
-            sb.setup(entrants=[{"model": "ppo", "policy": "latest"}] * 9)
+            sb.setup(entrants=[{"run": ppo, "policy": "latest"}] * 9)
     finally:
         sb.close()
 
@@ -452,19 +458,18 @@ def test_sandbox_api_and_keyboard_over_the_stream(tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
 
     from backend import server
-    from rllab.core import declared_projects
 
     monkeypatch.setattr(server, "store", ProjectStore(tmp_path))
     monkeypatch.setattr(server, "sandboxes", {})
-    server.store.ensure_declared(declared_projects())
     with TestClient(server.app) as c:
         assert c.get("/api/sandbox/maze").status_code == 404  # the maze has no sandbox
+        run = c.post("/api/runs", json={"scenario": "self-driving-cars", "model": "ppo"}).json()["id"]
         info = c.get("/api/sandbox/self-driving-cars").json()
-        assert {o["model"] for o in info["options"]} == {"neuroevolution", "ppo"}
+        assert [o["run"] for o in info["options"]] == [run]
         r = c.post("/api/sandbox/self-driving-cars/setup",
-                   json={"map": "loop 1", "entrants": [{"model": "ppo", "policy": "latest"}], "human": True})
+                   json={"map": "loop 1", "entrants": [{"run": run, "policy": "latest"}], "human": True})
         assert r.status_code == 200
-        assert c.post("/api/sandbox/self-driving-cars/setup", json={"entrants": [{"model": "nope", "policy": "latest"}]}).status_code == 400
+        assert c.post("/api/sandbox/self-driving-cars/setup", json={"entrants": [{"run": "nope", "policy": "latest"}]}).status_code == 400
         with c.websocket_connect("/ws") as ws:
             ws.send_json({"type": "watch", "id": "sandbox:self-driving-cars"})
             ws.send_json({"type": "drive", "steer": -1, "throttle": 1, "brake": 0})
@@ -473,7 +478,7 @@ def test_sandbox_api_and_keyboard_over_the_stream(tmp_path, monkeypatch):
                 if msg["watched"] and "info" in msg["watched"]:
                     break
             snap = msg["watched"]["snap"]
-            assert snap["labels"] == ["PPO · now", "You"] and msg["watched"]["spec"]["map"] == "loop 1"
+            assert snap["labels"] == ["PPO · Run 1 · now", "You"] and msg["watched"]["spec"]["map"] == "loop 1"
             sb = server.sandboxes["self-driving-cars"]
             for _ in range(50):
                 if sb.human_target[1] == 1:

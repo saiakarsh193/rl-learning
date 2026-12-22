@@ -39,6 +39,7 @@ function tracePath(ctx: CanvasRenderingContext2D, path: number[][], sx: (x: numb
 }
 
 const shortLabel = (l: string) => l.replace(/^now \(.*\)$/, "now").replace("Neuroevolution", "Evo")
+  .replace(/ · Run (\d+)/, " #$1") // "PPO · Run 2 · now" -> "PPO #2 · now"
   .replace(/generation /, "gen ").replace(/episode /, "ep ").replace(/round /, "r");
 
 const C = {

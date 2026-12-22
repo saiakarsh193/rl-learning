@@ -132,6 +132,9 @@ class World(ABC):
     title: ClassVar[str] = ""
     description: ClassVar[str] = ""
     params: ClassVar[list[Param]] = []
+    # Bump when the same settings would behave differently (physics, scoring, what an input
+    # means, the network's shape): runs trained on an older version are flagged as outdated.
+    version: ClassVar[int] = 1
     obs_kind: ClassVar[str] = "discrete"  # lets the UI filter learners before an instance exists
     action_kind: ClassVar[str] = "discrete"
     realtime_hz: ClassVar[float] = 10.0  # ticks per second at 1x speed
@@ -236,6 +239,9 @@ class Learner(ABC):
     title: ClassVar[str] = ""
     description: ClassVar[str] = ""
     params: ClassVar[list[Param]] = []
+    # Bump when the same settings would behave differently (physics, scoring, what an input
+    # means, the network's shape): runs trained on an older version are flagged as outdated.
+    version: ClassVar[int] = 1
     obs_kinds: ClassVar[set[str]] = {"discrete", "box"}
     action_kinds: ClassVar[set[str]] = {"discrete", "box"}
     viz: ClassVar[str] = "none"

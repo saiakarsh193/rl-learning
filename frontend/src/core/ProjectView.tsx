@@ -17,18 +17,33 @@ import { compact, downsample, fmt, fmtTime, movingAverage, SERIES } from "./lib"
 import { brainView, useViewToggles, worldOptions, worldView } from "./views";
 import { LineChart, type Series } from "./charts";
 import { Confirm, type ConfirmAsk, Drawer, Icon, ParamGroup, Segmented, SpeedControl } from "./controls";
+import { ModelChip } from "./Sidebar";
 
 type Props = {
   view: Watched; catalog: Catalog; onError: (m: string) => void;
   onChapter: (slug: string) => void;
+  onDeleted: () => void;
 };
 type Ctl = (body: ControlBody) => void;
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
-export function ProjectView({ view, catalog, onError, onChapter }: Props) {
+export function ProjectView({ view, catalog, onError, onChapter, onDeleted }: Props) {
   const { info, snap } = view;
   const [settings, setSettings] = useState(false);
+  const [naming, setNaming] = useState<string | null>(null); // the name being typed, while renaming
+  const rename = () => {
+    const name = naming?.trim();
+    setNaming(null);
+    if (name && name !== info.name) api.rename(view.id, name).catch((e) => onError(e.message));
+  };
+  const remove = () => setAsk({
+    title: `Delete "${info.name}"?`,
+    body: <>This run of {info.model_name} and everything it saved (its training history, saved generations and tests) is
+      deleted from disk. This can't be undone. Other runs aren't touched.</>,
+    confirm: "Delete run",
+    onConfirm: () => api.remove(view.id).then(onDeleted, (e) => onError(e.message)),
+  });
   const [saved, setSaved] = useState(false);
   const save = () => api.save(view.id).then(() => {
     setSaved(true);
@@ -70,9 +85,24 @@ export function ProjectView({ view, catalog, onError, onChapter }: Props) {
     <div className="project">
       <header className="project-head">
         <div className="titles">
-          <h2>{info.name}</h2>
+          {naming === null ? (
+            <h2 className="run-name">
+              {info.name}
+              <button className="icon-btn" title="Rename this run" onClick={() => setNaming(info.name)}><Icon name="pencil" size={13} /></button>
+            </h2>
+          ) : (
+            <input className="run-name-input" value={naming} autoFocus maxLength={60}
+              onChange={(e) => setNaming(e.target.value)} onBlur={rename}
+              onKeyDown={(e) => { if (e.key === "Enter") rename(); if (e.key === "Escape") setNaming(null); }} />
+          )}
           <span className="sub">
-            {info.world.title} · {info.learner.title}
+            <ModelChip catalog={catalog} scenario={info.scenario} model={info.model} name={info.model_name} />
+            {info.outdated.length > 0 && (
+              <span className="old-chip" title="The code has changed since this run was trained: it still opens, tests and races, but it learned on older behaviour. Reset it, or start a new run, to train on today's code.">
+                trained on older code: {info.outdated.join(", ")}
+              </span>
+            )}
+            {" "}{info.world.title} · {info.learner.title}
             {info.scenario && (
               <> · <a className="chapter-link" onClick={() => onChapter(info.scenario!)} title="How this project works, with the code it runs">
                 <Icon name="book" size={13} /> Read its chapter
@@ -89,6 +119,9 @@ export function ProjectView({ view, catalog, onError, onChapter }: Props) {
           <button className="btn secondary" onClick={() => setSettings(true)}><Icon name="settings" /> Settings</button>
           <button className="btn ghost" title="Write it to disk now (it also saves every 15 s, and when paused)" onClick={save}>
             <Icon name="save" /> {saved ? "Saved ✓" : "Save"}
+          </button>
+          <button className="btn ghost danger icon-only" title="Delete this run" aria-label="Delete this run" onClick={remove}>
+            <Icon name="trash" />
           </button>
         </div>
       </header>

@@ -1,19 +1,17 @@
 """The sandbox: race saved models of one scenario against each other, and against you.
 
-Training and testing each happen inside one model's run. The sandbox sits above
-them: pick any saved policy from any of the scenario's models ("Neuroevolution,
-generation 40", "PPO, now"), put them on one map, a fresh random one or a known
+Training and testing each happen inside one run of a model. The sandbox sits above
+them: pick any saved policy from any of the scenario's runs ("Neuroevolution · Run 1,
+generation 40", "PPO · Run 2, now"), put them on one map, a fresh random one or a known
 one, and watch them race. One agent can be driven by a person: its actions come
 from the keyboard instead of a learner.
 
-Nothing learns here, and nothing is saved: it only reads the models' data.
+Nothing learns here, and nothing is saved: it only reads the runs' data.
 """
 from __future__ import annotations
 
-import json
 import threading
 import time
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -40,7 +38,7 @@ class Sandbox:
         self.world_config = resolve_params(self.world_cls.params, first.get("world_config"))
         self.world = self.world_cls(self.world_config, seed=0)
         self.lock = threading.RLock()
-        self.entrants: list[dict] = []  # {model, policy, label, viz} or {model: "you"}
+        self.entrants: list[dict] = []  # {run, policy, label, viz} or {run: "you"}
         self.learners: list[Any] = []  # one per entrant, None for the person
         declared = SCENARIOS[scenario]["sandbox"]
         self.map = (declared.get("map") if isinstance(declared, dict) else None) or self.world.maps()["test"][0]
@@ -59,66 +57,67 @@ class Sandbox:
         self._thread.start()
 
     # ------------------------------------------------------------ what can race
-    def _folder(self, model: str) -> Path:
-        return self.store.root / self.scenario / model
+    def _runs(self) -> list[dict]:
+        """This scenario's runs of its declared models, newest activity first."""
+        keys = {d["key"] for d in self.models}
+        return [m for m in self.store.list() if m.get("scenario") == self.scenario and m.get("model") in keys]
 
-    def _meta(self, model: str) -> dict | None:
-        try:
-            return json.loads((self._folder(model) / "project.json").read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
+    def _meta(self, run: str) -> dict:
+        meta = next((m for m in self._runs() if m["id"] == run), None)
+        if meta is None:
+            raise ValueError(f"no run {run!r}")
+        return meta
 
     def options(self) -> list[dict]:
-        """Every model and the policies it has saved: its latest, and its snapshots."""
+        """Every run and the policies it has saved: its latest, and its snapshots."""
         out = []
-        for d in self.models:
-            meta = self._meta(d["key"])
-            noun = LEARNERS[d["learner"]].round_noun
-            live = self.store.open.get(f"{self.scenario}.{d['key']}")
+        for meta in self._runs():
+            noun = LEARNERS[meta["learner"]["key"]].round_noun
+            live = self.store.open.get(meta["id"])
+            folder = self.store.root / self.scenario / meta["model"] / meta["id"].rsplit(".", 1)[1]
             policies = []
-            if live is not None or (self._folder(d["key"]) / "checkpoint.npz").exists():
-                rnd = live.round if live is not None else (meta or {}).get("counters", {}).get("round", 0)
-                best = live.best_score if live is not None else (meta or {}).get("counters", {}).get("best_score")
-                policies.append({"policy": LATEST, "label": f"now ({noun} {rnd})", "round": rnd,
-                                 "best": best if best is None or np.isfinite(best) else None})
-            for s in reversed((meta or {}).get("snapshots", [])):
-                policies.append({"policy": s["round"], "label": f"{noun} {s['round']}", "round": s["round"],
-                                 "best": s.get("best")})
-            out.append({"model": d["key"], "name": d["name"], "subtitle": d.get("subtitle", ""),
-                        "learner": d["learner"], "round_noun": noun, "policies": policies})
+            if live is not None or (folder / "checkpoint.npz").exists():
+                rnd = meta.get("counters", {}).get("round", 0)
+                best = meta.get("counters", {}).get("best_score")
+                policies.append({"policy": LATEST, "label": f"now ({noun} {rnd})", "round": rnd, "best": best})
+            for snap in reversed(meta.get("snapshots", [])):
+                policies.append({"policy": snap["round"], "label": f"{noun} {snap['round']}", "round": snap["round"],
+                                 "best": snap.get("best")})
+            out.append({"run": meta["id"], "name": meta["name"], "model": meta["model"],
+                        "model_name": meta["model_name"], "learner": meta["learner"]["key"],
+                        "round_noun": noun, "outdated": meta["outdated"], "policies": policies})
         return out
 
-    def _load(self, model: str, policy) -> Any:
-        """A fresh learner holding one saved policy of one model."""
-        d = next((m for m in self.models if m["key"] == model), None)
-        if d is None:
-            raise ValueError(f"no model {model!r}")
-        meta = self._meta(model) or {}
-        cls = LEARNERS[d["learner"]]
-        lc = meta.get("learner", {})
-        learner = cls(self.world, resolve_params(cls.params, lc.get("active", lc.get("config", d.get("learner_config")))), 0)
-        live = self.store.open.get(f"{self.scenario}.{model}")
+    def _load(self, run: str, policy) -> tuple[Any, dict]:
+        """A fresh learner holding one saved policy of one run, and the run's details."""
+        meta = self._meta(run)
+        folder = self.store.root / self.scenario / meta["model"] / run.rsplit(".", 1)[1]
+        cls = LEARNERS[meta["learner"]["key"]]
+        lc = meta["learner"]
+        learner = cls(self.world, resolve_params(cls.params, lc.get("active", lc.get("config"))), 0)
+        live = self.store.open.get(run)
         if policy == LATEST and live is not None:
             with live.lock:
                 state = {k: np.array(v) if isinstance(v, np.ndarray) else v
                          for k, v in live.learner.state_dict().items()}
         else:
             if policy == LATEST:
-                path = self._folder(model) / "checkpoint.npz"
+                path = folder / "checkpoint.npz"
             else:
                 entry = next((s for s in meta.get("snapshots", []) if s["round"] == int(policy)), None)
                 if entry is None:
-                    raise ValueError(f"{d['name']} has no snapshot from round {policy}")
-                path = self._folder(model) / entry["file"]
+                    raise ValueError(f"{meta['name']} has no snapshot from round {policy}")
+                path = folder / entry["file"]
             if not path.exists():
-                raise ValueError(f"{d['name']} hasn't saved anything yet: train it first")
+                raise ValueError(f"{meta['name']} hasn't saved anything yet: train it first")
             with np.load(path) as z:
                 state = {k: z[k] for k in z.files}
         try:
             learner.load_state_dict(state)
         except (ValueError, KeyError) as e:
-            raise ValueError(f"{d['name']}'s saved policy doesn't fit this version of the code ({e})") from None
-        return learner
+            raise ValueError(f"{meta['name']} ({meta['model_name']}) was trained with different settings "
+                             f"or older code, so it can't drive here ({e})") from None
+        return learner, meta
 
     # ------------------------------------------------------------ the race
     def setup(self, map_name: str | None = None, entrants: list[dict] | None = None,
@@ -128,22 +127,22 @@ class Sandbox:
             self.world.track(map_name)  # fail early on a bad name or shape, before touching the race
         with self.lock:
             if entrants is not None or human is not None:
-                chosen = [e for e in (entrants if entrants is not None else self.entrants) if e["model"] != HUMAN]
-                want_human = human if human is not None else any(e["model"] == HUMAN for e in self.entrants)
+                chosen = [e for e in (entrants if entrants is not None else self.entrants) if e["run"] != HUMAN]
+                want_human = human if human is not None else any(e["run"] == HUMAN for e in self.entrants)
                 if len(chosen) + want_human > MAX_ENTRANTS:
                     raise ValueError(f"at most {MAX_ENTRANTS} cars")
                 learners, lineup = [], []
                 for e in chosen:
                     policy = LATEST if e["policy"] in (LATEST, None) else int(e["policy"])
-                    learner = self._load(e["model"], policy)
-                    d = next(m for m in self.models if m["key"] == e["model"])
-                    noun = LEARNERS[d["learner"]].round_noun
-                    when = "now" if policy == LATEST else f"{noun} {policy}"
-                    lineup.append({"model": e["model"], "policy": policy, "name": d["name"],
-                                   "label": f"{d['name']} · {when}", "viz": LEARNERS[d["learner"]].viz})
+                    learner, meta = self._load(e["run"], policy)
+                    cls = LEARNERS[meta["learner"]["key"]]
+                    when = "now" if policy == LATEST else f"{cls.round_noun} {policy}"
+                    model_name = meta["model_name"]
+                    lineup.append({"run": e["run"], "policy": policy, "name": meta["name"], "model_name": model_name,
+                                   "label": f"{model_name} · {meta['name']} · {when}", "viz": cls.viz})
                     learners.append(learner)
                 if want_human:
-                    lineup.append({"model": HUMAN, "policy": None, "name": "You", "label": "You", "viz": "none"})
+                    lineup.append({"run": HUMAN, "policy": None, "name": "You", "label": "You", "viz": "none"})
                     learners.append(None)
                 self.entrants, self.learners = lineup, learners
             if map_name is not None:
@@ -196,7 +195,7 @@ class Sandbox:
             ok = self.world.success()
             dt = self.world.time_per_tick
             self.results = sorted(
-                [{"index": i, "label": e["label"], "model": e["model"], "success": bool(ok[i]),
+                [{"index": i, "label": e["label"], "run": e["run"], "success": bool(ok[i]),
                   "time": float(self.done_at[i] * dt) if ok[i] else None, "score": float(self.scores[i]),
                   "event": self.events[i]} for i, e in enumerate(self.entrants)],
                 key=lambda r: (not r["success"], r["time"] if r["success"] else -r["score"]))
@@ -240,7 +239,7 @@ class Sandbox:
 
     def _human_driving(self) -> bool:
         """A person's car is in the race and still going (it's always the last car)."""
-        return bool(self.entrants) and self.entrants[-1]["model"] == HUMAN and not self.done[-1]
+        return bool(self.entrants) and self.entrants[-1]["run"] == HUMAN and not self.done[-1]
 
     def set_speed(self, speed: float) -> None:
         # A person can't drive faster than real time; once their car is out or home, any speed.
@@ -302,7 +301,7 @@ class Sandbox:
                 "scores": self.scores, "done": self.done, "focus": f, "auto_focus": self.auto_focus,
                 "entrants": self.entrants, "labels": [e["label"] for e in self.entrants],
                 "world": self.world.render_state(f), "brain": brain, "results": self.results,
-                "human": self.human_now if any(e["model"] == HUMAN for e in self.entrants) else None,
+                "human": self.human_now if any(e["run"] == HUMAN for e in self.entrants) else None,
                 "human_driving": self._human_driving(),
                 "generation": self.generation, "spec_version": self.spec_version,
             })

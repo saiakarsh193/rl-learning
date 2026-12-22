@@ -7,8 +7,8 @@ Q-learning and a generation for a genetic algorithm.
 
 Projects are defined in code: each scenario's SCENARIO dict lists the projects
 it offers, and the store creates any that don't exist yet. Their run data lives
-apart from the code, in data/<scenario>/<project>/ (RL_LAB_DATA moves it). A
-project folder is self-contained, so it can be copied to another machine and
+apart from the code, in data/<scenario>/<model>/<run>/ (RL_LAB_DATA moves it). A
+run folder is self-contained, so it can be copied to another machine and
 resumed there:
 
     project.json     world + learner + configs, stop conditions, counters
@@ -44,7 +44,6 @@ import copy
 import json
 import os
 import re
-import secrets
 import shutil
 import threading
 import time
@@ -58,7 +57,7 @@ from .base import LEARNERS, WORLDS, Param, declared_projects, jsonable, load_plu
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = Path(os.environ.get("RL_LAB_DATA", ROOT / "data"))
-FORMAT = 2  # project.json layout; older folders are ignored
+FORMAT = 3  # project.json layout; older folders are ignored
 AUTOSAVE_SECONDS = 15
 MAX_RUN_TICKS = 100_000  # per run, in case a world has no time limit
 EVAL_SEED = 7_777_777
@@ -143,13 +142,16 @@ class Project:
             raise ValueError(f"unknown learner {learner_key!r}")
         self.folder = folder
         self.id: str = meta["id"]
-        self.name: str = meta["name"]
+        self.name: str = meta["name"]  # the run's own name, e.g. "Run 2"
+        self.model: str = meta["model"]  # the model it's a run of, e.g. "ppo"
+        self.model_name: str = meta["model_name"]
         self.scenario: str | None = meta.get("scenario")
         self.subtitle: str = meta.get("subtitle", "")
         self.description: str = meta.get("description", "")
         self.created: float = meta["created"]
         self.world_cls = WORLDS[world_key]
         self.learner_cls = LEARNERS[learner_key]
+        self.versions: dict = meta["versions"]
         if not self.learner_cls.supports(self.world_cls):
             raise ValueError(f"{self.learner_cls.title} can't learn in {self.world_cls.title}: it needs "
                              f"{'/'.join(sorted(self.learner_cls.obs_kinds))} observations, "
@@ -673,9 +675,16 @@ class Project:
         self.save()
         return pending
 
+    def _code_versions(self) -> dict:
+        return {"world": self.world_cls.version, "learner": self.learner_cls.version}
+
+    def outdated(self) -> list[str]:
+        return outdated(self.versions, self.world_cls, self.learner_cls)
+
     def reset(self) -> None:
         """Forget everything: untrained learner, empty history, no evaluations."""
         with self.lock:
+            self.versions = self._code_versions()  # retrained from scratch on today's code
             self.running = False
             self._pending_ticks = 0
             self._build()
@@ -751,6 +760,8 @@ class Project:
         last = self.evals[-1] if self.evals else None
         return jsonable({
             "format": FORMAT, "id": self.id, "name": self.name, "scenario": self.scenario,
+            "model": self.model, "model_name": self.model_name,
+            "versions": self.versions, "outdated": self.outdated(),
             "subtitle": self.subtitle, "description": self.description, "created": self.created,
             "updated": time.time(), "seed": self.seed, "speed": self.speed,
             "world": {"key": self.world_cls.key, "title": self.world_cls.title, "config": self.world_config,
@@ -816,7 +827,7 @@ class Project:
     def defaults(self) -> dict:
         """The settings this project starts from: its scenario's declaration in code,
         filled in with each parameter's default. "Restore defaults" goes back to these."""
-        decl = next((d for d in declared_projects() if f"{d['scenario']}.{d['key']}" == self.id), {})
+        decl = next((d for d in declared_projects() if d["scenario"] == self.scenario and d["key"] == self.model), {})
         run = {k: decl[k] for k in ("snapshot_every", "check_every") if decl.get(k) is not None}
         return {"world": resolve_params(self.world_cls.params, decl.get("world_config")),
                 "learner": resolve_params(self.learner_cls.params, decl.get("learner_config")),
@@ -883,27 +894,37 @@ class Project:
             return jsonable(self.records[cursor:])
 
 
-class ProjectStore:
-    """Every model run, the open ones in memory, each on disk under root/<scenario>/<model>/.
-    Its id is "<scenario>.<model>", e.g. "self-driving-cars.ppo"."""
+def outdated(versions: dict, world_cls, learner_cls) -> list[str]:
+    """What changed in the code since a run was trained, e.g. ["Car track v1 → v2"]: the run
+    still opens, but its numbers came from older behaviour."""
+    return [f"{cls.title} v{versions[part]} → v{cls.version}"
+            for part, cls in (("world", world_cls), ("learner", learner_cls)) if versions[part] != cls.version]
 
-    ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}\.[a-z0-9][a-z0-9-]{0,60}$")
+
+class ProjectStore:
+    """Every run, the open ones in memory, each on disk under root/<scenario>/<model>/<run>/.
+    A scenario declares its models in code; each model can have any number of runs, each
+    with its own settings, history, snapshots and tests. A run's id is
+    "<scenario>.<model>.<run>", e.g. "self-driving-cars.ppo.run-2"."""
+
+    ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,60}\.[a-z0-9][a-z0-9-]{0,60}\.[a-z0-9][a-z0-9-]{0,60}$")
 
     def __init__(self, root: Path = DATA_DIR):
         self.root = root
         self.open: dict[str, Project] = {}
         self._lock = threading.Lock()
-        self.version = 0  # bumps whenever the project list changes
+        self.version = 0  # bumps whenever the run list changes
 
     def bump(self) -> None:
         self.version += 1
 
     def _saved(self) -> dict[str, Path]:
-        """id -> folder, for every project on disk."""
+        """id -> folder, for every run on disk."""
         found: dict[str, Path] = {}
         if self.root.exists():
-            for f in self.root.glob("*/*/project.json"):
-                found[f"{f.parent.parent.name}.{f.parent.name}"] = f.parent
+            for f in self.root.glob("*/*/*/project.json"):
+                run = f.parent
+                found[f"{run.parent.parent.name}.{run.parent.name}.{run.name}"] = run
         return found
 
     def _folder(self, pid: str) -> Path:
@@ -916,48 +937,72 @@ class ProjectStore:
 
     def create(self, name: str, world: str, learner: str, world_config: dict | None = None,
                learner_config: dict | None = None, stop: dict | None = None,
-               seed: int | None = None, speed: float = 1.0, *, key: str | None = None,
-               scenario: str = "misc", subtitle: str = "", description: str = "",
+               seed: int | None = None, speed: float = 1.0, *, scenario: str = "misc", model: str = "model",
+               model_name: str = "", subtitle: str = "", description: str = "",
                snapshot_every: int | None = None, check_every: int | None = None) -> Project:
-        """A new model run in root/<scenario>/<key>/. Without a key, one is made from the name."""
-        slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "model"
+        """A new run of a model, in root/<scenario>/<model>/run-<n>/, opened (paused)."""
         with self._lock:
             taken = set(self._saved()) | set(self.open)
-            if not key:
-                key = f"{slug}-{secrets.token_hex(2)}"
-                while f"{scenario}.{key}" in taken:
-                    key = f"{slug}-{secrets.token_hex(2)}"
-            pid = f"{scenario}.{key}"
-            if not self.ID_RE.match(pid) or pid in taken:
-                raise ValueError(f"id {pid!r} is invalid or taken")
-            meta = {"format": FORMAT, "id": pid, "model": key, "name": name, "scenario": scenario, "subtitle": subtitle,
+            n = 1
+            while f"{scenario}.{model}.run-{n}" in taken:
+                n += 1
+            key = f"run-{n}"
+            pid = f"{scenario}.{model}.{key}"
+            if not self.ID_RE.match(pid):
+                raise ValueError(f"id {pid!r} is invalid")
+            meta = {"format": FORMAT, "id": pid, "model": model, "model_name": model_name or model,
+                    "versions": {"world": WORLDS[world].version, "learner": LEARNERS[learner].version},
+                    "name": name or f"Run {n}", "scenario": scenario, "subtitle": subtitle,
                     "description": description, "created": time.time(), "seed": seed, "speed": speed,
                     "stop": stop, "world": {"key": world, "config": world_config},
                     "learner": {"key": learner, "config": learner_config},
                     "run": {k: v for k, v in (("snapshot_every", snapshot_every), ("check_every", check_every))
                             if v is not None} or None}
-            project = Project(self.root / scenario / key, meta)  # validates before touching disk
+            project = Project(self.root / scenario / model / key, meta)  # validates before touching disk
             self.open[pid] = project
             self.bump()
         project.save()
         return project
 
-    def ensure_declared(self, declared: list[dict]) -> list[str]:
-        """Create (saved, not open) every model a scenario declares that isn't on disk yet."""
-        made = []
-        have = self._saved()
-        for d in declared:
-            pid = f"{d['scenario']}.{d['key']}"
-            if pid in have or pid in self.open:
-                continue
-            p = self.create(d["name"], d["world"], d["learner"], d.get("world_config"), d.get("learner_config"),
-                            d.get("stop"), d.get("seed"), d.get("speed", 1.0), key=d["key"],
-                            scenario=d["scenario"], subtitle=d.get("subtitle", ""),
-                            description=d.get("description", ""), snapshot_every=d.get("snapshot_every"),
-                            check_every=d.get("check_every"))
-            self.close(p.id)
-            made.append(p.id)
-        return made
+    def new_run(self, scenario: str, model: str, name: str = "", copy_from: str | None = None) -> Project:
+        """A new run of one of a scenario's declared models: with the model's settings from
+        code, or with the settings of another run of the same model."""
+        d = next((d for d in declared_projects() if d["scenario"] == scenario and d["key"] == model), None)
+        if d is None:
+            raise KeyError(f"{scenario}.{model}")
+        world_config, learner_config, stop = d.get("world_config"), d.get("learner_config"), d.get("stop")
+        seed, speed = d.get("seed"), d.get("speed", 1.0)
+        snapshot_every, check_every = d.get("snapshot_every"), d.get("check_every")
+        if copy_from:
+            src = self.open[copy_from].meta() if copy_from in self.open else \
+                json.loads((self._folder(copy_from) / "project.json").read_text(encoding="utf-8"))
+            if src.get("scenario") != scenario or src.get("model") != model:
+                raise ValueError("settings can only be copied from a run of the same model")
+            world_config, learner_config = src["world"].get("config"), src["learner"].get("config")
+            stop, seed, speed = src.get("stop"), src.get("seed"), src.get("speed", speed)
+            run = src.get("run") or {}
+            snapshot_every, check_every = run.get("snapshot_every"), run.get("check_every")
+        return self.create(name.strip(), d["world"], d["learner"], world_config, learner_config, stop, seed, speed,
+                           scenario=scenario, model=model, model_name=d["name"], subtitle=d.get("subtitle", ""),
+                           description=d.get("description", ""), snapshot_every=snapshot_every,
+                           check_every=check_every)
+
+    def rename(self, pid: str, name: str) -> None:
+        name = name.strip()[:60]
+        if not name:
+            raise ValueError("a run needs a name")
+        if pid in self.open:
+            p = self.open[pid]
+            with p.lock:
+                p.name = name
+                p.info_version += 1  # clients pick up the new name
+            p.save()
+        else:
+            f = self._folder(pid) / "project.json"
+            meta = json.loads(f.read_text(encoding="utf-8"))
+            meta["name"] = name
+            _write_atomic(f, json.dumps(meta, indent=1).encode())
+        self.bump()
 
     def get(self, pid: str) -> Project:
         """An open project."""
@@ -983,8 +1028,7 @@ class ProjectStore:
         project.close()
 
     def delete(self, pid: str) -> None:
-        """Remove a project and its data. (Not in the UI: projects are defined in code;
-        a declared one comes back, untrained, at the next start.)"""
+        """Remove a run and all its data."""
         with self._lock:
             project = self.open.pop(pid, None)
             folder = project.folder if project else self._saved().get(pid)
@@ -997,15 +1041,18 @@ class ProjectStore:
             raise KeyError(pid)
 
     def list(self) -> list[dict]:
-        """Every project, open or saved, newest activity first."""
+        """Every run, open or saved, newest activity first."""
+        load_plugins()
         out: dict[str, dict] = {}
         for pid, folder in self._saved().items():
             try:
                 meta = json.loads((folder / "project.json").read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
                 continue
-            if meta.get("format") == FORMAT:
-                out[pid] = {**meta, "open": False, "status": "finished" if meta.get("finished") else "closed"}
+            if meta.get("format") == FORMAT and meta["world"]["key"] in WORLDS and meta["learner"]["key"] in LEARNERS:
+                out[pid] = {**meta, "open": False, "status": "finished" if meta.get("finished") else "closed",
+                            "outdated": outdated(meta["versions"], WORLDS[meta["world"]["key"]],
+                                                 LEARNERS[meta["learner"]["key"]])}
         for pid, p in list(self.open.items()):
             out[pid] = {**p.meta(), "open": True, "status": p.status()}
         return sorted(out.values(), key=lambda m: m.get("updated", 0), reverse=True)
