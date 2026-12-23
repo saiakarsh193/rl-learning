@@ -328,9 +328,9 @@ def test_api_and_stream(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "store", ProjectStore(tmp_path))
     c = TestClient(server.app)
     cat = c.get("/api/catalog").json()
-    assert {w["key"] for w in cat["worlds"]} == {"maze", "track"}
-    assert next(l for l in cat["learners"] if l["key"] == "neuroevolution")["worlds"] == ["track"]
-    assert [sc["key"] for sc in cat["scenarios"]] == ["maze", "self-driving-cars"] and cat["run_params"]
+    assert {w["key"] for w in cat["worlds"]} == {"maze", "track", "walker"}
+    assert next(l for l in cat["learners"] if l["key"] == "neuroevolution")["worlds"] == ["track", "walker"]
+    assert [sc["key"] for sc in cat["scenarios"]] == ["maze", "self-driving-cars", "muscle-walkers"] and cat["run_params"]
     assert c.post("/api/runs", json={"scenario": "self-driving-cars", "model": "nope"}).status_code == 404
 
     pid = c.post("/api/runs", json={"scenario": "self-driving-cars", "model": "neuroevolution"}).json()["id"]
@@ -368,7 +368,7 @@ def test_api_and_stream(tmp_path, monkeypatch):
 
     chapters = c.get("/api/chapters").json()
     kinds = {k: [ch["slug"] for ch in chapters if ch["kind"] == k] for k in ("overview", "scenario", "model")}
-    assert kinds == {"overview": ["lab"], "scenario": ["maze", "self-driving-cars"],
+    assert kinds == {"overview": ["lab"], "scenario": ["maze", "self-driving-cars", "muscle-walkers"],
                      "model": ["q-learning", "neuroevolution", "ppo"]}
     ppo = c.get("/api/chapters/ppo").json()  # a model chapter links the models that use it
     assert [p["id"] for p in ppo["projects"]] == ["self-driving-cars.ppo"] and "clip" in ppo["body"]
@@ -566,3 +566,42 @@ def test_training_plan_stages():
     # A clockwise track is the same track mirrored: same length, the other way round
     a, b = w.track("circuit 6"), w.track("circuit 6 · clockwise")
     assert abs(a.length - b.length) < 1e-6 and np.allclose(b.center[:, 0], -a.center[:, 0])
+
+
+# ---------------------------------------------------------------- muscle walkers
+@pytest.mark.parametrize("body", ["human", "dog"])
+def test_walker_body_holds_together(body):
+    """Whatever the muscles do, bones keep their length and nothing sinks into the ground or flies off."""
+    w = WORLDS["walker"](resolve_params(WORLDS["walker"].params, {"body": body}), 0)
+    obs = w.reset_many(8, w.maps()["train"])
+    assert obs.shape[1] == len(w.obs_labels) == sum(n for _, n in w.obs_groups)
+    rng, total, parts = np.random.default_rng(0), np.zeros(len(obs)), np.zeros(len(obs))
+    for _ in range(90):
+        st = w.step(rng.uniform(-1, 1, (len(obs), w.action_space.shape[0])))
+        total += st.reward
+        parts += sum(st.info["parts"].values())
+        d = w.X[:, w.body.bones[:, 1]] - w.X[:, w.body.bones[:, 0]]
+        assert np.abs(np.hypot(d[..., 0], d[..., 1]) - w.body.length).max() < 0.005
+        assert np.isfinite(st.obs).all() and np.abs(w.V).max() < 30
+    assert (w.X[..., 1] - w._heights(w.X[..., 0]) > -0.02).all()
+    assert np.allclose(total, parts)  # the score breakdown adds up
+
+
+def test_walker_grounds_run_independently():
+    """All grounds at once gives the same result as one after another; and a limp body falls."""
+    w = WORLDS["walker"](resolve_params(WORLDS["walker"].params, None), 0)
+    maps, m = w.maps()["train"], w.action_space.shape[0]
+    acts = np.random.default_rng(1).uniform(-1, 1, (40, 4, m))
+    w.reset_many(4, maps)
+    for a in acts:
+        w.step(np.tile(a, (len(maps), 1)))
+    together = w.X.copy()
+    for k, name in enumerate(maps):
+        w.reset(4, name)
+        for a in acts:
+            w.step(a)
+        assert np.allclose(together[4 * k:4 * k + 4], w.X)
+    w.reset(1, "flat")
+    while not w.done[0]:
+        w.step(np.full((1, m), -1.0))
+    assert w.out[0] == "fell" and not w.success()[0]

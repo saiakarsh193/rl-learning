@@ -63,10 +63,7 @@ export function NetworkBrain({ info, snap }: BrainProps) {
         )}
       </section>
 
-      <section>
-        <h4>Controls <span className="muted">· live, and where it wants them</span></h4>
-        <ControlsNow info={info} input={b.input} wants={b.output} />
-      </section>
+      <ControlsNow info={info} input={b.input} wants={b.output} />
 
       <section>
         <h4>Where it came from</h4>
@@ -112,7 +109,7 @@ export function NetworkBrain({ info, snap }: BrainProps) {
       {a.origin !== "champion" && (<section>
         <h4>How generation {b.generation + 1} will be bred</h4>
         <ol className="steps">
-          <li>All {b.population} {noun}s drive every training track. Score = total laps, plus a bonus for finishing fast.</li>
+          <li>All {b.population} {noun}s run every training map. An agent's score is its total over the maps.</li>
           <li><b>Elites:</b> the top {b.elites} are copied unchanged.</li>
           <li><b>Parents:</b> only the top {b.pool} may have children.</li>
           <li>{b.population - b.elites} children: {b.crossover ? <><b>crossover</b> mixes two parents' weights, then </> : "a copy of one parent, then "}
@@ -307,7 +304,7 @@ export function PPOBrain({ info, snap }: BrainProps) {
       <section>
         <h4>Policy network <span className="muted">· the actor, shared by all {b.agents} {noun}s</span></h4>
         <NetworkDiagram info={info} net={b} doesLabel="mean"
-          weightsNote={`The weights themselves: ${b.weights} numbers, the same for every ${noun}. Learning nudges all of them a little after each batch of driving.`} />
+          weightsNote={`The weights themselves: ${b.weights} numbers, the same for every ${noun}. Learning nudges all of them a little after each batch of experience.`} />
       </section>
 
       <section>
@@ -327,10 +324,7 @@ export function PPOBrain({ info, snap }: BrainProps) {
         </p>
       </section>
 
-      <section>
-        <h4>Controls <span className="muted">· live, and where it wants them</span></h4>
-        <ControlsNow info={info} input={b.input} wants={b.explore && b.sample ? b.sample : b.output} />
-      </section>
+      <ControlsNow info={info} input={b.input} wants={b.explore && b.sample ? b.sample : b.output} />
 
       <section>
         <h4>Critic <span className="muted">· its own guess of how well things are going</span></h4>
@@ -361,7 +355,7 @@ export function PPOBrain({ info, snap }: BrainProps) {
             <span className="muted"> · each learns from up to {perUpdate.toLocaleString()} steps ({b.agents} {noun}s × {b.rollout})</span>
           </p>
         </>) : (
-          <p className="small">This network has had <b>{b.updates}</b> updates, from {b.steps.toLocaleString()} steps of driving. It isn't learning now.</p>
+          <p className="small">This network has had <b>{b.updates}</b> updates, from {b.steps.toLocaleString()} steps of experience. It isn't learning now.</p>
         )}
         {b.history.length > 1 && (
           <div className="sparks">
@@ -380,7 +374,7 @@ export function PPOBrain({ info, snap }: BrainProps) {
         <section>
           <h4>How each update works</h4>
           <ol className="steps">
-            <li>All {b.agents} {noun}s drive for {b.rollout} decisions with the current network, holding each choice for a few ticks.</li>
+            <li>All {b.agents} {noun}s act for {b.rollout} decisions with the current network, holding each choice for a few ticks.</li>
             <li><b>Advantage:</b> for every step, did it go better or worse than the critic expected?</li>
             <li><b>Actor:</b> better-than-expected actions get more likely, worse ones less, but no action's
               chance may change by more than {Math.round(b.clip * 100)}% (the clip that keeps PPO stable).</li>
@@ -486,7 +480,7 @@ function Ranking({ last, elites, pool, mark, markLabel }: {
 
 /** The wheel and pedals live (the bars), and where the network wants them (the white
  *  marks). The rate limits make the controls chase the target instead of jumping to it,
- *  so the gap between the two is the physics catching up. */
+ *  so the gap between the two is the physics catching up. Only for worlds with a car's controls. */
 function ControlsNow({ info, input, wants }: { info: ProjectInfo; input: number[]; wants?: number[] }) {
   const at = (name: string) => info.obs_labels.indexOf(name);
   const out = (name: string) => info.action_labels.indexOf(name);
@@ -494,7 +488,8 @@ function ControlsNow({ info, input, wants }: { info: ProjectInfo; input: number[
   if (s < 0 || t < 0 || br < 0) return null;
   const want = (name: string) => (wants && out(name) >= 0 ? wants[out(name)] : undefined);
   return (
-    <>
+    <section>
+      <h4>Controls <span className="muted">· live, and where it wants them</span></h4>
       <div className="gauges" title="Bars: the wheel and pedals right now. White marks: where the network wants them. The controls move towards the mark as fast as they physically can.">
         <Gauge label="steer" value={input[s]} invert left="left" right="right" target={want("steer")} />
         <Pedal label="throttle" value={input[t]} color={POS} target={want("throttle")} />
@@ -507,6 +502,6 @@ function ControlsNow({ info, input, wants }: { info: ProjectInfo; input: number[
           between the two is the controls still catching up.
         </p>
       )}
-    </>
+    </section>
   );
 }

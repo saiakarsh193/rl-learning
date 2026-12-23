@@ -1,7 +1,7 @@
 """PPO (Proximal Policy Optimization): reinforcement learning with an actor and a critic.
 
-Unlike neuroevolution, every agent drives with the SAME network, and it learns
-while they drive, from every single step:
+Unlike neuroevolution, every agent acts with the SAME network, and it learns
+while they act, from every single step:
 
     actor   sensors --> hidden (tanh) --> the MEAN of each action (tanh)
             plus a learned spread (std) per action: the agent samples its
@@ -40,26 +40,26 @@ HISTORY = 60  # updates kept for the brain panel's sparklines
 class PPO(Learner):
     key = "ppo"
     title = "PPO (actor-critic)"
-    description = ("Reinforcement learning: one shared network drives every agent, tries actions with some "
+    description = ("Reinforcement learning: one shared network controls every agent, tries actions with some "
                    "random spread, and learns from each step which ones did better than expected.")
     obs_kinds = {"box"}
     action_kinds = {"box"}
     viz = "actor-critic"
     round_noun = "round"
-    round_hint = ("Every car drives with the same network and learns as they go: every few ticks, all "
-                  "their recent steps are used to nudge it. A round is just every car driving every map once.")
-    chart_note = ("Every car has the same network, so the gap between best and average is the random spread "
+    round_hint = ("Everyone shares the same network, and it learns as they go: every few ticks, all "
+                  "their recent steps are used to nudge it. A round is just everyone running every map once.")
+    chart_note = ("Everyone has the same network, so the gap between best and average is the random spread "
                   "in their actions (exploration) plus luck. As the policy grows sure of itself and the spread "
                   "shrinks, the average closes in on best.")
     params = [
-        Param("agents", "int", 50, "Cars at once",
-              "How many agents drive at the same time, all with the one network. More = more experience "
+        Param("agents", "int", 50, "Agents at once",
+              "How many agents act at the same time, all with the one network. More = more experience "
               "per update.", min=1, max=300, live=False),
         Param("hidden", "int", 8, "Hidden neurons", "Size of the actor's hidden layer (the critic has 4× more).",
               min=2, max=32, live=False),
         Param("decide_every", "int", 4, "Decide every",
               "Ticks between decisions (30 ticks = 1 s). It holds each action in between, so a random try "
-              "lasts long enough to change where the car goes, and there are fewer steps to trace a crash "
+              "lasts long enough to make a difference, and there are fewer steps to trace a failure "
               "back through.", min=1, max=15),
         Param("rollout", "int", 128, "Decisions per update",
               "It learns after this many decisions, from every agent's steps since the last update.",
@@ -171,7 +171,7 @@ class PPO(Learner):
             failed = np.array([e is not None and e != "finished" for e in events]) & term
             r = r - self.config["crash_penalty"] * failed
         if t["active"] is None:
-            t["active"] = active.copy()  # who was driving when it decided
+            t["active"] = active.copy()  # who was still going when it decided
         live = active & t["active"]
         t["reward"] += r * live
         t["done"] |= np.asarray(step.done, dtype=bool) & live

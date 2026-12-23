@@ -150,6 +150,7 @@ every stage change. Watch the spread's trend line in the brain panel jump at tho
 ## Used in
 
 - [Self-driving cars](../../scenarios/self_driving_cars/chapter.md): 50 cars share one network and learn as they drive.
+- [Muscle walkers](../../scenarios/muscle_walkers/chapter.md): a human and a dog learn to walk, muscle by muscle.
 
 ## What the brain panel shows
 

@@ -243,8 +243,8 @@ function TrainMode({ view, ctl, onTest }: { view: Watched; ctl: Ctl; onTest: () 
       <p className="mode-intro train">
         <b>Training.</b> {snap.n > 1 ? `All ${snap.n} ${noun}s` : `The ${noun}`}
         {legs > 1 ? (snap.batched
-          ? ` drive all ${legs} training maps at the same time, one copy on each; their score is the total. You watch one: click a map's name to switch.`
-          : ` drive each of the ${legs} training maps in turn; their score is the total.`) : " on the training map."}{" "}
+          ? ` run all ${legs} training maps at the same time, one copy on each; their score is the total. You watch one: click a map's name to switch.`
+          : ` run each of the ${legs} training maps in turn; their score is the total.`) : " on the training map."}{" "}
         {info.learner_desc.round_hint}
       </p>
 
@@ -289,14 +289,14 @@ function TrainMode({ view, ctl, onTest }: { view: Watched; ctl: Ctl; onTest: () 
                 <p>
                   {legs > 1 ? (
                     snap.batched ? (
-                      <span className="legs" title="This round's tracks, all driven at once. Click one to watch it; ✓ = every car there is out">
+                      <span className="legs" title="This round's maps, all run at once. Click one to watch it; ✓ = everyone there is out">
                         {snap.legs!.map((m, i) => (
                           <button key={m} className={`leg-btn ${snap.legs_done?.[i] ? "done" : ""} ${i === snap.leg ? "now" : ""}`}
                             onClick={() => ctl({ action: "watch", watch: i })}>{snap.legs_done?.[i] ? "✓ " : ""}{m}</button>
                         ))}
                       </span>
                     ) : (
-                      <span className="legs" title="This round's tracks, in order: every agent drives each one">
+                      <span className="legs" title="This round's maps, in order: every agent runs each one">
                         {snap.legs!.map((m, i) => (
                           <span key={m} className={i < snap.leg ? "done" : i === snap.leg ? "now" : ""}>{i < snap.leg ? "✓ " : ""}{m}</span>
                         ))}
@@ -386,7 +386,7 @@ function Progress({ view }: { view: Watched }) {
 
   // Where a round's calculating time went, per part (deciding, the world, learning...)
   const profileSeries = useMemo<Series[]>(() => {
-    const order = ["deciding", "world: sensors", "world", "learning", "end of round", "best-policy check", "other"];
+    const order = ["deciding", "world: sensors", "world: body", "world", "learning", "end of round", "best-policy check", "other"];
     const found = Array.from(new Set(records.flatMap((r) => Object.keys(r.profile ?? {}))));
     const names = [...order.filter((k) => found.includes(k)), ...found.filter((k) => !order.includes(k))];
     const label: Record<string, string> = { world: "world: the rest" };
@@ -416,7 +416,7 @@ function Progress({ view }: { view: Watched }) {
   const champion = snap.check?.total_time;
   const lastRecord = records[records.length - 1];
   // Finished rounds, plus the one under way: it ticks up live while training runs
-  const pastTime = useMemo(() => records.reduce((t, r) => t + (r.wall ?? 0), 0), [records]);
+  const pastTime = useMemo(() => records.reduce((t, r) => t + (r.wall ?? 0), 0), [view.rev, records]);
   const trainTime = pastTime + (snap.mode === "train" ? snap.round_wall ?? 0 : 0);
 
   const stop = snap.stop;
@@ -472,7 +472,7 @@ function Progress({ view }: { view: Watched }) {
             </div>
           )}
           {check && (
-            <div title={`The best policy so far, driving each training map once with no randomness (checked in ${roundNoun} ${check.round}):\n` +
+            <div title={`The best policy so far, running each training map once with no randomness (checked in ${roundNoun} ${check.round}):\n` +
               Object.entries(check.maps).map(([m, ok]) => `${m}: ${ok ? (check.times?.[m] != null ? fmtTime(check.times[m]!, unit) : "finished") : "didn't finish"}`).join("\n")}>
               <dt>best policy</dt>
               <dd>{check.solved}<small> / {check.of} maps{champion != null ? ` · ${fmtTime(champion, unit)}` : ""}</small></dd>

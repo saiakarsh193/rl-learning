@@ -101,6 +101,7 @@ changes happen to brake earlier get further on the new tracks and become the par
 ## Used in
 
 - [Self-driving cars](../../scenarios/self_driving_cars/chapter.md): 50 cars learn to drive by natural selection.
+- [Muscle walkers](../../scenarios/muscle_walkers/chapter.md): the same on a body that falls over, where evolution has a harder time.
 
 ## In the code
 

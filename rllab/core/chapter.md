@@ -11,11 +11,11 @@ whichever agent you click.
 
 ## Projects and models
 
-The lab is organised into **projects** (scenarios): a maze, self-driving cars, and later
-things like creatures with muscles. A project is one task in one world. Under it, in the
+The lab is organised into **projects** (scenarios): a maze, self-driving cars and
+muscle walkers. A project is one task in one world. Under it, in the
 left column, are its **models**: different learners attacking the same task, each with its
 own training run, settings, history and saved snapshots. Self-driving cars has two,
-Neuroevolution and PPO; the maze has one, Q-learning.
+Neuroevolution and PPO; the maze has one, Q-learning; muscle walkers has three.
 
 A project can also have a **Sandbox**, listed after its models: pick saved policies from
 any of its models, put them on one track, and race them against each other, and against
@@ -27,7 +27,8 @@ There are two kinds, linked both ways:
 
 - **Project chapters** explain one scenario: what the agents see and do, how they're
   scored, what each model does with that, and what the results show.
-  [Maze](../scenarios/maze/chapter.md), [Self-driving cars](../scenarios/self_driving_cars/chapter.md).
+  [Maze](../scenarios/maze/chapter.md), [Self-driving cars](../scenarios/self_driving_cars/chapter.md),
+  [Muscle walkers](../scenarios/muscle_walkers/chapter.md).
 - **Model chapters** explain one technique on its own, with worked examples, wherever
   it's used. [Q-learning](learners/q_learning.md) first (the basics of RL), then
   [Neuroevolution](learners/neuroevolution.md) and [PPO](learners/ppo.md).
@@ -152,6 +153,8 @@ runs through every scenario:
 - The [cars](../scenarios/self_driving_cars/chapter.md) learn from *wall distances*, which look the same on every
   track. They can carry what they learned to tracks they've never seen, but only as far as
   their training tracks prepared them.
+- The [walkers](../scenarios/muscle_walkers/chapter.md) learn from *how their own body feels*: joint angles, balance, feet on
+  the ground. None of that depends on where they are, so it works on ground they've never walked on.
 
 ## Optimisations
 
@@ -230,6 +233,7 @@ rllab/                        the RL package
   scenarios/
     maze/                     __init__.py (SCENARIO: its models), world.py, chapter.md
     self_driving_cars/        __init__.py, world.py, chapter.md
+    muscle_walkers/           __init__.py, world.py, chapter.md
 backend/server.py             FastAPI: REST for actions, a WebSocket for live frames
 frontend/src/
   core/                       app shell, model page, compare and sandbox pages, charts, controls,

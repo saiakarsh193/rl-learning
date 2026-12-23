@@ -81,8 +81,8 @@ RUN_PARAMS = [
           "Keep a copy of the learner every this many rounds (and after the first), to bring back "
           "in Test mode. 0 = off.", min=0, max=10_000, step=5),
     Param("check_every", "int", 1, "Check the best policy every",
-          "Every this many rounds (and on the last), the best policy drives every training map once "
-          "with no randomness: the \"best policy\" figure. It costs about one more track's driving, so "
+          "Every this many rounds (and on the last), the best policy runs every training map once "
+          "with no randomness: the \"best policy\" figure. It costs about one more map's run, so "
           "not every round. 1 = every round.", min=1, max=100),
 ]
 LATEST = "latest"  # the policy being trained, as opposed to a saved snapshot (a round number)

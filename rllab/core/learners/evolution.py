@@ -4,7 +4,7 @@ Every agent in the population has its own small network:
 
     sensors + speed --> hidden layer (tanh) --> outputs (tanh), e.g. steer and throttle
 
-A generation is one round: all of them drive at once, and each one's score
+A generation is one round: all of them run at once, and each one's score
 (its fitness) is how far it got. Then the next generation is bred:
 
     elites     the best few are copied unchanged, so the best never gets lost
@@ -13,7 +13,7 @@ A generation is one round: all of them drive at once, and each one's score
     mutation   some of the child's weights get random noise added
 
 There is no gradient and no backpropagation: the networks improve only
-because better drivers have more children. A network's weights are its genome:
+because better networks have more children. A network's weights are its genome:
 one flat vector per agent, so the whole population is one matrix and all of
 them think in one batched matrix multiply.
 """
@@ -41,11 +41,11 @@ class Neuroevolution(Learner):
     action_kinds = {"box"}
     viz = "network"
     round_noun = "generation"
-    round_hint = ("Nothing changes while they drive. Once every car is out on the last map, "
+    round_hint = ("Nothing is learned while they run. Once everyone is out on the last map, "
                   "the best totals become parents and their children make up the next generation.")
     chart_note = ("Don't expect the average to catch up with best. Each generation, all but the elites "
-                  "are new children, and mutation breaks most of them: a champion drives at the edge of "
-                  "grip, so small changes to its weights send it off the road. The average levels off "
+                  "are new children, and mutation breaks most of them: a champion works at the "
+                  "limit, so small changes to its weights make it fail. The average levels off "
                   "where mutation and selection balance, well below best. Smaller mutations raise it, "
                   "but the search for something better slows down.")
     params = [

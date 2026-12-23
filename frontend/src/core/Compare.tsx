@@ -97,7 +97,7 @@ export function CompareView({ catalog, scenario, onOpen, onError }: {
           <div>
             <h3>{METRICS[metric].label}</h3>
             <p>per {models.size === 1 ? picked[0]?.learner.round_noun ?? "round" : "round"}. Scores only compare fairly between runs
-              with the same scoring, tracks and obstacles; what differs is listed below.</p>
+              with the same scoring and maps; what differs is listed below.</p>
           </div>
           <div className="cmp-controls">
             <Segmented size="sm" label="What to plot" value={metric} onChange={setMetric}
@@ -117,7 +117,7 @@ export function CompareView({ catalog, scenario, onOpen, onError }: {
             <table className="cmp-table">
               <thead><tr>
                 <th>Run</th><th>Rounds</th><th>Best score</th><th>Average, last round</th><th>Runs finished, last round</th>
-                <th title="Its last Test: the share of unseen tracks the policy finished">Unseen tracks</th><th>Training time</th><th>Steps</th>
+                <th title="Its last Test: the share of unseen maps the policy finished">Unseen maps</th><th>Training time</th><th>Steps</th>
               </tr></thead>
               <tbody>
                 {picked.map((m) => {
