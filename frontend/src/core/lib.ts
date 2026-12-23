@@ -124,3 +124,10 @@ export function downsample(xs: number[], ys: number[], max = 400): [number, numb
   }
   return out;
 }
+
+/** 12.3 s · 4 min 12 s · 1 h 5 min */
+export function fmtDuration(s: number): string {
+  if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)} s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
+  return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+}

@@ -54,7 +54,7 @@ npm --prefix frontend run build
 
 ### GPU (for bigger networks later, not needed yet)
 
-The current models use a Q-table and tiny networks (195 weights for a car's policy),
+The current models use a Q-table and tiny networks (203 weights for a car's policy),
 all run as batched numpy multiplies; a GPU would only slow them down. When projects
 with large networks arrive, install the CUDA build of PyTorch into the venv (this machine has
 an NVIDIA RTX 4070 Ti SUPER). Get the exact command from https://pytorch.org/get-started/locally/
@@ -132,7 +132,7 @@ backend/server.py             the web wrapper: REST API + WebSocket stream, chap
 tests/test_lab.py
 frontend/src/
   App.tsx                     the shell: tabs, layout
-  core/                       api, model page, sandbox page, sidebar, charts, controls,
+  core/                       api, model page, compare and sandbox pages, sidebar, charts, controls,
                               chapters, learners/ (brain panels)
   scenarios/<name>/view.tsx   how each scenario's world is drawn (registered in scenarios/index.ts)
 data/<scenario>/<model>/<run>/  each run's data (not in git): project.json,
@@ -154,6 +154,6 @@ To add a scenario, see the recipe at the end of
 | Project | World | Models | What it shows |
 |---|---|---|---|
 | Maze | generated mazes (1 to train, 4 unseen) | Q-learning: explorers sharing one table | Q-values, values, visits, policy arrows, the TD update step by step; why a table can't generalize |
-| Self-driving cars | generated tracks: a three-stage training plan from flowing loops to big F1-style circuits, some driven clockwise, 5 unseen circuits to test (2 normal, 3 big; hairpins, chicanes); cars with 15 distance sensors, tyre grip, downforce and sliding, separate throttle and brake | Neuroevolution: 50 networks per generation, bred. PPO: one shared actor-critic network, reinforcement learning. Plus a sandbox. | every car at once, sensor rays, the selected car's network live; lineage and breeding, or the action spread, critic and updates; races between models and against you |
+| Self-driving cars | generated tracks: a three-stage training plan from flowing loops to big F1-style circuits, some driven clockwise, 5 unseen circuits to test (2 normal, 3 big; hairpins, chicanes); optional obstacles in new random spots every round; cars with 16 distance sensors, tyre grip, downforce and sliding, separate throttle and brake | Neuroevolution: 50 networks per generation, bred. PPO: one shared actor-critic network, reinforcement learning. Plus a sandbox. | every car at once, sensor rays, the selected car's network live; lineage and breeding, or the action spread, critic and updates; races between models and against you |
 
 A random policy works in both worlds as a baseline.

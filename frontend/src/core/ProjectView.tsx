@@ -13,7 +13,7 @@ import {
   api, type Catalog, type Config, type ControlBody, type EvalResult, type MapResult, type Policy, STATUS_LABEL,
   type SavedSnapshot, type Watched, useEvals,
 } from "./api";
-import { compact, downsample, fmt, fmtTime, movingAverage, SERIES } from "./lib";
+import { compact, downsample, fmt, fmtDuration, fmtTime, movingAverage, SERIES } from "./lib";
 import { brainView, useViewToggles, worldOptions, worldView } from "./views";
 import { LineChart, type Series } from "./charts";
 import { Confirm, type ConfirmAsk, Drawer, Icon, ParamGroup, Segmented, SpeedControl } from "./controls";
@@ -934,11 +934,4 @@ function Settings({ view, catalog, onError }: { view: Watched; catalog: Catalog;
       </>)}
     </div>
   );
-}
-
-/** 12.3 s · 4 min 12 s · 1 h 5 min */
-function fmtDuration(s: number): string {
-  if (s < 60) return `${s < 10 ? s.toFixed(1) : Math.round(s)} s`;
-  if (s < 3600) return `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
-  return `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
 }

@@ -209,6 +209,15 @@ def new_run(body: NewRun):
         raise HTTPException(400, str(e)) from None
 
 
+@app.get("/api/runs/{pid}/history")
+def run_history(pid: str):
+    """A run's finished rounds, open or not: what Compare runs draws."""
+    try:
+        return store.history(pid)
+    except KeyError:
+        raise HTTPException(404, f"no run {pid}") from None
+
+
 @app.post("/api/projects/{pid}/rename")
 def rename_run(pid: str, body: Rename):
     try:
@@ -291,7 +300,7 @@ class SandboxSetup(BaseModel):
     map: str | None = None
     entrants: list[dict[str, Any]] | None = None  # [{run, policy: "latest" | round}]
     human: bool | None = None
-    laps: int | None = None  # how many laps every car drives (1-20)
+    race: dict[str, int] | None = None  # options to change (see RACE_OPTIONS)
 
 
 class SandboxControl(BaseModel):
@@ -309,7 +318,7 @@ def sandbox_info(scenario: str):
 async def sandbox_setup(scenario: str, body: SandboxSetup):
     sb = _sandbox(scenario)
     try:
-        await asyncio.to_thread(sb.setup, body.map, body.entrants, body.human, body.laps)
+        await asyncio.to_thread(sb.setup, body.map, body.entrants, body.human, body.race)
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
     return sb.info()

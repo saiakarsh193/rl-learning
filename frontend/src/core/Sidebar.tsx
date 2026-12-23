@@ -2,7 +2,8 @@
 // is one training of one of the scenario's models (PPO, Neuroevolution, ...): its own
 // settings, history, saved generations and tests. A scenario can hold any number of
 // runs of each model; "New run" starts another. Open runs keep training in the
-// background while you look at another. A scenario with a sandbox lists it last.
+// background while you look at another. After the runs: Compare runs (once there are
+// two), and the sandbox if the scenario has one.
 
 import { useEffect, useState } from "react";
 import { api, type Catalog, type ProjectMeta, type Scenario, STATUS_LABEL, useLab } from "./api";
@@ -71,6 +72,13 @@ export function Sidebar({ catalog, selected, onSelect, onNewRun }: Props) {
             <ul className="project-list">
               {runs.length === 0 && <li className="empty-runs" onClick={() => onNewRun(sc.key)}>No runs yet: start one</li>}
               {runs.map(item)}
+              {runs.length > 1 && (
+                <li className={`sandbox-item ${selected === `compare:${sc.key}` ? "sel" : ""}`} onClick={() => onSelect(`compare:${sc.key}`)}
+                  title="Put several runs on one chart, with the settings that differ">
+                  <div className="row1"><b>Compare runs</b><span className="pill compare">charts</span></div>
+                  <small>learning curves side by side</small>
+                </li>
+              )}
               {sc.sandbox ? (
                 <li className={`sandbox-item ${selected === `sandbox:${sc.key}` ? "sel" : ""}`} onClick={() => onSelect(`sandbox:${sc.key}`)}
                   title="Race saved models from any of its runs, and drive one yourself">

@@ -24,7 +24,7 @@ Each agent has its own small network. In this lab:
 $$h = \tanh(W_1 x + b_1) \qquad \text{action} = \tanh(W_2 h + b_2)$$
 
 All its weights and biases, laid end to end, form one long vector: its **genome**. With
-20 inputs, 8 hidden neurons and 3 outputs that's $20 \cdot 8 + 8 + 8 \cdot 3 + 3 = 195$
+21 inputs, 8 hidden neurons and 3 outputs that's $21 \cdot 8 + 8 + 8 \cdot 3 + 3 = 203$
 numbers. Change them and the agent behaves differently; the network *is* the agent.
 
 Generation 0 is 50 random genomes. Most do nothing useful, but not all equally badly.

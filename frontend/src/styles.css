@@ -819,9 +819,27 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; margin-right: 3p
 .sb-run .sb-n { min-width: 16px; height: 16px; border-radius: 8px; background: var(--accent); color: #fff;
   display: inline-flex; align-items: center; justify-content: center; font-size: 10px; }
 
-/* Right end of the lineup row: the race's laps, then driving yourself */
-.sb-race { display: flex; align-items: center; gap: 14px; margin-left: auto; }
-.sb-race .sb-you { margin-left: 0; }
-.sb-laps { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
-.sb-laps input { width: 52px; height: 28px; text-align: center; }
+.sb-num { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+.sb-num input { width: 52px; height: 28px; text-align: center; }
 .sb-divider { width: 1px; height: 20px; background: var(--border); }
+
+/* Compare runs */
+.compare .card { margin-bottom: 16px; }
+.cmp-picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.cmp-pick { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 999px; cursor: pointer;
+  background: transparent; border: 1px solid var(--border); color: var(--ink-2); font-size: 13px; }
+.cmp-pick.on { background: var(--surface-3); color: var(--ink); }
+.cmp-pick:disabled { opacity: 0.4; cursor: default; }
+.cmp-pick > i { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--ink-3); }
+.cmp-pick.on > i { border-color: transparent; }
+.cmp-controls { display: flex; flex-wrap: wrap; gap: 10px; }
+.cmp-scroll { overflow-x: auto; }
+.cmp-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.cmp-table th { text-align: right; font-weight: 500; color: var(--ink-3); padding: 6px 10px; white-space: nowrap; }
+.cmp-table td { text-align: right; padding: 7px 10px; border-top: 1px solid var(--grid); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cmp-table th:first-child, .cmp-table td:first-child { text-align: left; }
+.cmp-run { display: inline-flex; align-items: center; gap: 7px; background: none; border: 0; padding: 0; color: var(--ink); font: inherit; cursor: pointer; }
+.cmp-run:hover b { text-decoration: underline; }
+.cmp-run i { width: 10px; height: 10px; border-radius: 50%; }
+.cmp-run small { color: var(--ink-3); }
+.pill.compare { background: rgba(51, 140, 237, 0.15); color: #6db1f5; }

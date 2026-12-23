@@ -20,6 +20,16 @@ from .base import LEARNERS, SCENARIOS, WORLDS, declared_projects, jsonable, load
 from .project import LATEST, MAX_RUN_TICKS
 
 MAX_ENTRANTS = 8
+# The race's own options, for worlds that use them: name -> (default, lowest, highest). The
+# world finds each in its config as "race_<name>".
+RACE_OPTIONS = {
+    "laps": (2, 1, 20),  # how many laps every car drives
+    "obstacles": (0, 0, 1),  # obstacles on the road or not...
+    "obstacles_per_km": (4, 1, 20),  # ...and how many
+    "spots": (0, 0, 9999),  # which random spots they stand in: change it to shuffle them
+    "collisions": (0, 0, 1),  # cars bump into each other instead of passing through
+    "see_cars": (0, 0, 1),  # cars' sensors see the other cars
+}
 HUMAN = "you"
 
 
@@ -36,7 +46,7 @@ class Sandbox:
         self.world_cls = WORLDS[first["world"]]
         # Every model is trained on the world as its scenario declares it, so they all see the same inputs.
         self.world_config = resolve_params(self.world_cls.params, first.get("world_config"))
-        self.world_config["race_laps"] = 2  # every sandbox race: 2 laps unless picked otherwise
+        self.world_config.update({f"race_{k}": v[0] for k, v in RACE_OPTIONS.items()})
         self.world = self.world_cls(self.world_config, seed=0)
         self.lock = threading.RLock()
         self.entrants: list[dict] = []  # {run, policy, label, viz} or {run: "you"}
@@ -126,18 +136,20 @@ class Sandbox:
 
     # ------------------------------------------------------------ the race
     def setup(self, map_name: str | None = None, entrants: list[dict] | None = None,
-              human: bool | None = None, laps: int | None = None) -> None:
-        """Line up a race (paused on the grid). Leave a part out to keep it. laps: how many
-        laps every car drives, for worlds that count laps."""
-        if laps is not None:
-            if not 1 <= laps <= 20:
-                raise ValueError("laps must be between 1 and 20")
-            with self.lock:
-                self.world_config["race_laps"] = laps
-                self.world.config["race_laps"] = laps
+              human: bool | None = None, race: dict[str, int] | None = None) -> None:
+        """Line up a race (paused on the grid). Leave a part out to keep it. race: changes to
+        the race's options (see RACE_OPTIONS)."""
+        for k, v in (race or {}).items():
+            if k not in RACE_OPTIONS:
+                raise ValueError(f"no race option {k!r}")
+            _, low, high = RACE_OPTIONS[k]
+            if not low <= v <= high:
+                raise ValueError(f"{k} must be between {low} and {high}")
         if map_name is not None and hasattr(self.world, "track"):  # any seed builds a track
             self.world.track(map_name)  # fail early on a bad name or shape, before touching the race
         with self.lock:
+            for k, v in (race or {}).items():
+                self.world_config[f"race_{k}"] = self.world.config[f"race_{k}"] = int(v)
             if entrants is not None or human is not None:
                 chosen = [e for e in (entrants if entrants is not None else self.entrants) if e["run"] != HUMAN]
                 want_human = human if human is not None else any(e["run"] == HUMAN for e in self.entrants)
@@ -325,7 +337,7 @@ class Sandbox:
                 brain = {"kind": self.entrants[f]["viz"], **learner.inspect(0, obs, False)}
             return jsonable({
                 "id": self.id, "running": self.running, "speed": self.speed, "map": self.map,
-                "race_laps": self.world_config.get("race_laps"),
+                "race": {k: self.world_config[f"race_{k}"] for k in RACE_OPTIONS},
                 "t": self.t, "seconds": self.t * self.world.time_per_tick, "n": self.n,
                 "alive": int((~self.done).sum()) if self.entrants else 0,
                 "scores": self.scores, "done": self.done, "focus": f, "auto_focus": self.auto_focus,

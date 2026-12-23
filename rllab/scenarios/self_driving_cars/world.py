@@ -23,6 +23,10 @@ which is a real test of whether it learned to drive. Because the car
 only sees distances to walls, what it learns can carry over to tracks it has
 never driven, which test tracks check.
 
+Obstacles (barrels and boxes) can stand on the road, in new random spots every round,
+the same for every car. To the sensors they look just like walls: a short reading. In
+the sandbox, cars can also see and bump into each other the same way.
+
 Physics: a simple racing-game car, but with the things that make racing hard.
     tyres     can push the car with at most `grip` of acceleration, in any mix
               of braking, accelerating and turning (the "friction circle").
@@ -44,9 +48,9 @@ brakes in a straight line before the corner and accelerates out of it.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import time
+import zlib
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -79,6 +83,10 @@ YAW_SLACK = 1.25  # the nose can turn this much faster than grip allows: the sli
 SCRUB = 1.5  # sliding sideways rubs off this much forward speed per unit of slide
 SLIDE_SCALE = 6.0  # sideways speed that reads as a full slide (input = 1)
 CAR_HALF = 1.0  # a crash is the car's centre this close to a wall
+# For obstacles and other cars, a car's body is two discs this far ahead of and behind its centre
+BODY = 1.1
+BOUNCE = 0.3  # how much of their closing speed two bumping cars keep, going apart
+GRID_GAP = 4.5  # metres between one car and the next on a staggered starting grid
 STALL_SECONDS = 3.0  # out if its best progress hasn't grown in this long
 SPACING = 1.5  # distance between centre-line points
 # The sensors can test a coarser copy of the walls (every WALL_STRIDE-th point): 2 halves the
@@ -92,6 +100,9 @@ SENSOR_ANGLES = {"3": [-45, 0, 45], "5": [-90, -45, 0, 45, 90], "7": [-90, -60, 
                  # straight ahead and also tells which way the road bends. Two look back over the
                  # shoulders and one straight behind, for a car that has spun or is sliding.
                  "15": [-135, -90, -60, -45, -30, -20, -5, 5, 20, 30, 45, 60, 90, 135, 180],
+                 # 16: the same plus one dead ahead. Between +-5 deg there's a gap wider than an
+                 # obstacle from about 10 m on, so without it a car can miss one right in front.
+                 "16": [-135, -90, -60, -45, -30, -20, -5, 0, 5, 20, 30, 45, 60, 90, 135, 180],
                  "17": [-135, -90, -60, -45, -30, -20, -12, -5, 5, 12, 20, 30, 45, 60, 90, 135, 180]}
 
 
@@ -116,8 +127,9 @@ STAGES = [
     {"title": "Stage 2 · circuits", "about": "Circuits: hairpins, chicanes and long straights, so braking hard."},
     {"title": "Stage 3 · big circuits", "about": "Longer circuits with more corners, so no track can simply be memorised."},
 ]
-# Defaults per stage: rounds, laps, tracks, how many of the tracks run clockwise
-STAGE_DEFAULTS = [(10, 2, 3, 1), (30, 2, 5, 2), (30, 1, 5, 2)]
+# Defaults per stage: rounds, laps, tracks, how many of the tracks run clockwise, obstacles per
+# km (none while the cars learn to steer, then more as the tracks get harder)
+STAGE_DEFAULTS = [(10, 2, 3, 1, 0), (30, 2, 5, 2, 4), (30, 1, 5, 2, 6)]
 
 
 def _clockwise_picks(n: int, count: int) -> set[int]:
@@ -163,7 +175,7 @@ def test_maps(config: dict) -> list[str]:
 
 def _stage_params() -> list[Param]:
     out = []
-    for k, (st, (rounds, laps, tracks, clockwise)) in enumerate(zip(STAGES, STAGE_DEFAULTS), 1):
+    for k, (st, (rounds, laps, tracks, clockwise, obstacles)) in enumerate(zip(STAGES, STAGE_DEFAULTS), 1):
         sec = st["title"]
         out.append(Param(f"stage{k}_rounds", "int", rounds, "Rounds",
                          f"{st['about']} How many rounds this stage lasts; 0 skips it.", min=0, max=1000, section=sec))
@@ -176,6 +188,10 @@ def _stage_params() -> list[Param]:
                          min=0, max=10, section=sec, live=False))
         out.append(Param(f"stage{k}_laps", "int", laps, "Laps",
                          "Laps a car drives on each track in this stage.", min=1, max=5, section=sec))
+        out.append(Param(f"stage{k}_obstacles", "int", obstacles, "Obstacles (per km)",
+                         "Barrels and boxes on the road, per kilometre of track. 0 = a clear road in this "
+                         "stage. Only used while 'Obstacles in training' is on.",
+                         min=0, max=20, section=sec))
     out.append(Param("stage3_size", "float", 1.6, "Size",
                      "How much bigger stage 3's circuits are: longer straights between corners.",
                      min=1.0, max=2.5, step=0.1, section=STAGES[2]["title"], live=False))
@@ -199,6 +215,7 @@ class Track:
     length: float
     heading0: float
     corner_speed: np.ndarray  # [M] fastest the car can take the bend at each centre point, m/s
+    width: float  # between the walls
 
 
 def _resample_closed(pts: np.ndarray, spacing: float) -> np.ndarray:
@@ -237,7 +254,7 @@ def _make(c: np.ndarray, width: float, min_radius: float, clearance: float) -> T
     return Track(center=c, left=c + normal * width / 2, right=c - normal * width / 2,
                  cum=np.concatenate([[0], np.cumsum(seglen)[:-1]]), seglen=seglen,
                  length=float(seglen.sum()), heading0=float(heading[0]),
-                 corner_speed=np.minimum(corner_speed, 99.0))
+                 corner_speed=np.minimum(corner_speed, 99.0), width=width)
 
 
 def _tightest_radius(c: np.ndarray) -> float:
@@ -271,7 +288,8 @@ def make_loop(index: int, width: float, size: float = 1.0, turns: int = 8, curvi
         x, y = radius * r * np.cos(th) * stretch, radius * r * np.sin(th) / stretch
         pts = np.stack([x * np.cos(rot) - y * np.sin(rot), x * np.sin(rot) + y * np.cos(rot)], axis=1)
         track = _make(_resample_closed(pts, SPACING), width, min_radius=0.65, clearance=1.4)
-        if track and (custom or _tightest_radius(track.center) < 0.95 * width):
+        # On a narrow track the bend needn't be tighter than on a 10 m one: a ring that wobbly is too rare
+        if track and (custom or _tightest_radius(track.center) < 0.95 * max(width, 10.0)):
             return track
     raise RuntimeError(f"couldn't generate loop {index}")
 
@@ -367,9 +385,9 @@ def make_circuit(index: int, width: float, size: float = 1.0, corners: int = 0,
     raise RuntimeError(f"couldn't generate circuit {index}")
 
 
-def mirror(tr: Track, width: float) -> Track:
+def mirror(tr: Track) -> Track:
     """The same track mirrored left to right, so it runs the other way round: clockwise."""
-    return _make(tr.center * np.array([-1.0, 1.0]), width, min_radius=0.0, clearance=0.0)
+    return _make(tr.center * np.array([-1.0, 1.0]), tr.width, min_radius=0.0, clearance=0.0)
 
 
 def _hairpins(tr: Track) -> int:
@@ -393,6 +411,10 @@ _CLOCKWISE = Param("clockwise", "bool", False, "Clockwise",
                    "Tracks are built anticlockwise, so they turn left more than right; clockwise ones balance that.")
 _SIZE = Param("size", "float", 1.0, "Size", "Scales the whole track. 1 is the size the models train on; 2 is twice as big: longer straights between corners. The corners themselves stay as tight.",
               min=0.6, max=2.0, step=0.1)
+# The same as a run's "Track width" setting, for one track. A name without it has the world's.
+_WIDTH = Param("width", "float", 10.0, "Width", "Metres between the walls. Corners are sized in track widths, so narrower also means tighter corners, "
+               "and the same seed gives a somewhat different track. 10 is what the models train on by default.",
+               min=6, max=16, step=0.5)
 TRACK_PARAMS = {
     "loop": [
         _SIZE,
@@ -400,6 +422,7 @@ TRACK_PARAMS = {
               min=3, max=16),
         Param("curviness", "float", 1.0, "Curviness", "How deep the waves are: deeper waves, tighter bends. 1 is normal.",
               min=0.4, max=1.8, step=0.1),
+        _WIDTH,
         _CLOCKWISE,
     ],
     "circuit": [
@@ -409,6 +432,7 @@ TRACK_PARAMS = {
               min=0.0, max=0.7, step=0.05),
         Param("chicanes", "float", 0.55, "Chicanes", "A chicane is a quick left-right wiggle added in the middle of a long straight, on top of the corners. This is the chance each long straight gets one.",
               min=0.0, max=1.0, step=0.05),
+        _WIDTH,
         _CLOCKWISE,
     ],
 }
@@ -440,6 +464,73 @@ def parse_track(name: str) -> tuple[str, int, dict]:
 def _cross(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
 
+
+# ---------------------------------------------------------------- things on the road
+# Obstacles and cars are shapes: one row each, [x, y, angle, half length, half width, round].
+# round = 1 is a barrel (a circle; half length = its radius), 0 a box turned by angle.
+def place_obstacles(tr: Track, per_km: float, key: tuple) -> np.ndarray:
+    """Random obstacles for one track; the same key always gives the same ones. There's always
+    a way past: each stands towards one side, leaving room on the other. None stand near the
+    start line (where the grid is), in the tightest bends, or close behind one another."""
+    count = max(1, round(per_km * tr.length / 1000)) if per_km > 0 else 0
+    rng = np.random.default_rng([zlib.crc32(repr(k).encode()) for k in key])
+    ok = np.flatnonzero((tr.cum > 40) & (tr.cum < tr.length - 45) & (tr.corner_speed > 14))
+    width = tr.width
+    small = min(1.0, width / 10)
+    spots: list[int] = []
+    for i in rng.permutation(ok):
+        if len(spots) >= count:
+            break
+        if all(abs(tr.cum[i] - tr.cum[j]) > 25 for j in spots):
+            spots.append(i)
+    out = np.zeros((len(spots), 6))
+    for row, i in zip(out, spots):
+        across = (tr.left[i] - tr.right[i]) / width
+        barrel = rng.random() < 0.5
+        hl = rng.uniform(0.7, 1.2 if barrel else 1.4) * small
+        hw = hl if barrel else rng.uniform(0.5, 0.9) * small
+        reach = hl if barrel else np.hypot(hl, hw)
+        far = width / 2 - 0.6 * reach  # the furthest from the middle
+        near = min(max(0.5, 2.6 - (width / 2 - 2 * CAR_HALF - reach)), far)  # leaves 2.6 m of room to steer past
+        side = rng.choice([-1, 1]) * rng.uniform(near, far)
+        along = np.arctan2(-across[0], across[1])  # the road's direction there
+        row[:] = [*(tr.center[i] + across * side), along + rng.uniform(-0.6, 0.6), hl, hw, barrel]
+    return out
+
+
+def _to_frame(v: np.ndarray, angle: np.ndarray) -> np.ndarray:
+    """Vectors as seen from a frame turned by angle."""
+    c, s = np.cos(angle), np.sin(angle)
+    return np.stack([v[..., 0] * c + v[..., 1] * s, -v[..., 0] * s + v[..., 1] * c], axis=-1)
+
+
+def _ray_shapes(p: np.ndarray, ang: np.ndarray, S: np.ndarray) -> np.ndarray:
+    """Distance from each point p[i] along its rays ang[i] to its shape S[i] (inf = a miss). [n, R]"""
+    d = np.stack([np.cos(ang), np.sin(ang)], axis=-1)
+    rel = p - S[:, :2]
+    # Barrels: solve |rel + t d| = r
+    b = (rel[:, None] * d).sum(-1)
+    c = ((rel ** 2).sum(-1) - S[:, 3] ** 2)[:, None]
+    disc = b ** 2 - c
+    root = -b - np.sqrt(np.maximum(disc, 0))
+    barrel = np.where(c <= 0, 0.0, np.where((disc >= 0) & (root >= 0), root, np.inf))
+    # Boxes: in the box's own frame, the stretch of the ray between both pairs of sides
+    o = _to_frame(rel, S[:, 2])[:, None]
+    e = _to_frame(d, S[:, 2:3])
+    e = np.where(np.abs(e) < 1e-9, 1e-9, e)
+    half = S[:, None, 3:5]
+    t1, t2 = (-half - o) / e, (half - o) / e
+    enter, leave = np.minimum(t1, t2).max(-1), np.maximum(t1, t2).min(-1)
+    box = np.where((leave >= enter) & (leave >= 0), np.maximum(enter, 0.0), np.inf)
+    return np.where(S[:, 5:6] > 0, barrel, box)
+
+
+def _gap_shapes(p: np.ndarray, S: np.ndarray) -> np.ndarray:
+    """Distance from each point p[i] to the surface of its shape S[i] (0 or less = inside)."""
+    rel = p - S[:, :2]
+    q = np.abs(_to_frame(rel, S[:, 2])) - S[:, 3:5]
+    box = np.hypot(*np.maximum(q, 0).T) + np.minimum(q.max(-1), 0)
+    return np.where(S[:, 5] > 0, np.hypot(*rel.T) - S[:, 3], box)
 
 
 # ---------------------------------------------------------------- sensors, compiled
@@ -501,9 +592,18 @@ class RaceTrack(World):
     action_labels = ["steer", "throttle", "brake"]
     params = [
         *_stage_params(),
+        Param("train_obstacles", "bool", False, "Obstacles in training",
+              "Put barrels and boxes on the training tracks. They stand in new random spots every round, the "
+              "same for every car, so they can't be memorised. Each stage says how many.", section="Obstacles"),
+        Param("test_obstacles", "bool", False, "Obstacles in tests",
+              "Put them on the unseen test tracks too. Their spots are random but always the same on each "
+              "track, so every policy is tested on the same ones.", section="Obstacles"),
+        Param("test_obstacles_per_km", "int", 4, "In tests (per km)",
+              "How many stand on the unseen tracks, per kilometre, when obstacles in tests are on.",
+              min=1, max=20, section="Obstacles"),
         Param("width", "float", 10.0, "Track width", "Narrower is harder.", min=6, max=16, step=0.5, live=False, section="Track and sensors"),
         Param("sensors", "choice", "5", "Distance sensors", "How many rays the car sees with.",
-              choices=["3", "5", "7", "11", "15", "17"], live=False, section="Track and sensors"),
+              choices=["3", "5", "7", "11", "15", "16", "17"], live=False, section="Track and sensors"),
         Param("sensor_range", "float", 60.0, "Sensor range",
               "How far the sensors see. Far enough, and a car can see a corner coming in time to brake.",
               min=10, max=100, step=5, live=False, section="Track and sensors"),
@@ -563,8 +663,9 @@ class RaceTrack(World):
         (defaults filled in), plus its width and length. Same settings, same track."""
         style, seed, shape = parse_track(name)
         full = {p.name: shape.get(p.name, p.default) for p in TRACK_PARAMS[style]}
-        return {"name": name, "style": style, "seed": seed, **full, "width": self.config["width"],
-                "length": round(float(self.track(name).length), 1)}
+        tr = self.track(name)
+        return {"name": name, "style": style, "seed": seed, **full, "width": tr.width,
+                "length": round(float(tr.length), 1)}
 
     def plan(self) -> dict:
         """The training plan as it stands, for project.json: one entry per stage, in order,
@@ -575,9 +676,11 @@ class RaceTrack(World):
             stages.append({"stage": k + 1, "title": st["title"].split(" · ")[1], "rounds": n,
                            "from_round": start if n else None, "to_round": start + n - 1 if n else None,
                            "laps": self.config[f"stage{k + 1}_laps"],
+                           "obstacles_per_km": self.config[f"stage{k + 1}_obstacles"] if self.config["train_obstacles"] else 0,
                            "tracks": [self.track_info(m) for m in self._stages[k]]})
             start += n
-        return {"stages": stages, "test": {"laps": self.config["laps"],
+        return {"stages": stages, "test": {"laps": self.config["laps"], 
+                                           "obstacles_per_km": self.config["test_obstacles_per_km"] if self.config["test_obstacles"] else 0,
                                            "tracks": [self.track_info(m) for m in self._maps["test"]]}}
 
     def stage_at(self, round: int) -> int:
@@ -595,7 +698,7 @@ class RaceTrack(World):
 
     def set_round(self, round: int) -> None:
         k = self.stage_at(round)
-        self.stage = k
+        self.stage, self.round = k, round
         self._maps["train"] = list(self._stages[k])
         self._laps = {m: self.config[f"stage{k + 1}_laps"] for m in self._stages[k]}
         later = [j for j in range(k + 1, len(STAGES)) if self.config[f"stage{j + 1}_rounds"] > 0]
@@ -604,14 +707,28 @@ class RaceTrack(World):
     def track(self, name: str) -> Track:
         if name not in self._tracks:
             style, seed, shape = parse_track(name)
-            clockwise = shape.pop("clockwise", False)
+            clockwise, width = shape.pop("clockwise", False), shape.pop("width", self.config["width"])
             try:
-                tr = TRACK_STYLES[style](seed, self.config["width"], **shape)
-                self._tracks[name] = mirror(tr, self.config["width"]) if clockwise else tr
+                tr = TRACK_STYLES[style](seed, width, **shape)
             except RuntimeError:
                 raise ValueError(f"no {style} fits those settings with seed {seed}: try another seed, "
-                                 "a bigger size or fewer corners") from None
+                                 "a bigger size, a narrower track or fewer corners") from None
+            self._tracks[name] = mirror(tr) if clockwise else tr
         return self._tracks[name]
+
+    def obstacles(self, name: str) -> np.ndarray:
+        """The obstacles on a track right now. On training tracks they move every round (which
+        spots depends only on the track and the round, so a resumed run gets the same ones); on
+        any other track they stay put. The sandbox picks its own number and shuffles on demand."""
+        cfg = self.config
+        stage = next((k for k, maps in enumerate(self._stages) if name in maps), None)
+        if cfg.get("race_obstacles") is not None:
+            on, per_km, key = cfg["race_obstacles"], cfg["race_obstacles_per_km"], ("race", cfg["race_spots"])
+        elif stage is not None:
+            on, per_km, key = cfg["train_obstacles"], cfg[f"stage{stage + 1}_obstacles"], self.round
+        else:
+            on, per_km, key = cfg["test_obstacles"], cfg["test_obstacles_per_km"], "test"
+        return place_obstacles(self.track(name), per_km if on else 0, (name, key))
 
     # ------------------------------------------------------------ simulation
     def reset(self, n: int, map_name: str) -> np.ndarray:
@@ -639,6 +756,7 @@ class RaceTrack(World):
         wsizes = np.array([len(t.left[::WALL_STRIDE]) for t in tracks])
         self.woff, self.wm = np.concatenate([[0], np.cumsum(wsizes)[:-1]])[g], wsizes[g]
         self.length = np.array([t.length for t in tracks])[g]
+        self.width_a = np.array([t.width for t in tracks])[g]
         # "race_laps" (not a setting) is how the sandbox picks laps for every track
         laps = np.array([self.config.get("race_laps") or self._laps.get(m, self.config["laps"]) for m in maps])
         self.laps_a = laps[g]  # this stage's laps on a training track, else the test laps
@@ -653,9 +771,24 @@ class RaceTrack(World):
         self.seg = np.zeros(N, dtype=int)  # nearest centre segment, within the car's own track
         self.s = np.zeros(N)  # arc position on the loop
         self.progress = np.zeros(N)  # total distance along the track, can go past one lap
-        self.mark = np.zeros(N)  # progress at the last checkpoint, for the stall rule
+        # The sandbox can make cars solid to each other, and visible to each other's sensors. Like
+        # every "race_..." entry these aren't settings: in training, cars are ghosts to one another.
+        self.bump, self.see_cars = bool(self.config.get("race_collisions")), bool(self.config.get("race_see_cars"))
+        if self.bump or self.see_cars:
+            self._line_up(tracks, n)  # cars are solid: they can't all start on one spot
+        self.start = self.progress.copy()
+        self.mark = self.progress.copy()  # progress at the last checkpoint, for the stall rule
         self.last_gain = np.zeros(N, dtype=int)
         self.lap_ticks = np.full((N, int(laps.max())), -1)  # tick each lap was completed
+        # Obstacles: every track's in one array, and for each car the rows on its own track (-1 = none)
+        things = [self.obstacles(m) for m in maps]
+        self.OB = np.vstack(things)
+        first = np.cumsum([0] + [len(o) for o in things])
+        self.ob_view = [slice(first[k], first[k + 1]) for k in range(len(maps))]
+        rows = np.full((len(maps), max(len(o) for o in things)), -1)
+        for k, o in enumerate(things):
+            rows[k, :len(o)] = np.arange(first[k], first[k + 1])
+        self.ob_rows = rows[g]
         self.done = np.zeros(N, dtype=bool)
         self.terminated = np.zeros(N, dtype=bool)
         self.finished = np.zeros(N, dtype=bool)
@@ -665,6 +798,65 @@ class RaceTrack(World):
         self.rays[:] = self._sense(self.pos, self.heading, self.seg, np.arange(N))
         self.history = [self.pos.copy()]
         return self._obs()
+
+    def _line_up(self, tracks: list[Track], n: int) -> None:
+        """A staggered grid: car 0 on the start line, each next one a bit further back on the
+        other side of the road. Everyone still finishes at the same line."""
+        for k, tr in enumerate(tracks):
+            side = min(2.2, tr.width / 2 - 2 * CAR_HALF) if n > 1 else 0.0
+            for i in range(n):
+                c, back = k * n + i, i * GRID_GAP
+                j = int(np.searchsorted(tr.cum, tr.length - back, side="right") - 1) if back else 0
+                across = (tr.left[j] - tr.right[j]) / tr.width
+                ahead = tr.center[(j + 1) % len(tr.center)] - tr.center[j]
+                self.pos[c] = tr.center[j] + across * side * (1 if i % 2 == 0 else -1)
+                self.heading[c], self.seg[c], self.s[c] = np.arctan2(ahead[1], ahead[0]), j, tr.cum[j]
+                self.progress[c] = tr.cum[j] - tr.length if back else 0.0
+
+    # ------------------------------------------------------------ obstacles and other cars
+    def _near(self, p: np.ndarray, who: np.ndarray, reach: float) -> tuple[np.ndarray, np.ndarray]:
+        """(row of p, obstacle) for every obstacle on a car's own track within reach of it."""
+        if not len(self.OB):
+            return np.empty(0, int), np.empty(0, int)
+        k = self.ob_rows[who]
+        S = self.OB[k]
+        d = np.hypot(S[..., 0] - p[:, None, 0], S[..., 1] - p[:, None, 1])
+        rows, cols = np.nonzero((k >= 0) & (d < reach + S[..., 3] + S[..., 4]))
+        return rows, k[rows, cols]
+
+    def _hits_obstacle(self, p: np.ndarray, heading: np.ndarray, who: np.ndarray) -> np.ndarray:
+        hit = np.zeros(len(p), dtype=bool)
+        rows, obs = self._near(p, who, BODY + CAR_HALF)
+        if rows.size:
+            nose = BODY * np.stack([np.cos(heading[rows]), np.sin(heading[rows])], axis=1)
+            for end in (nose, -nose):
+                hit[rows[_gap_shapes(p[rows] + end, self.OB[obs]) < CAR_HALF]] = True
+        return hit
+
+    def _bump(self, p: np.ndarray, heading: np.ndarray, vel: np.ndarray) -> None:
+        """Cars that touch push each other apart and trade the speed they closed at (equal
+        weights, a soft bounce). Changes p and vel in place. Only cars still racing."""
+        nose = BODY * np.stack([np.cos(heading), np.sin(heading)], axis=1)
+        for i in range(len(p)):
+            for j in range(i + 1, len(p)):
+                if np.hypot(*(p[i] - p[j])) > 2 * (BODY + CAR_HALF):
+                    continue
+                a = p[i] + np.array([nose[i], -nose[i]])
+                b = p[j] + np.array([nose[j], -nose[j]])
+                d = b[None] - a[:, None]  # each end of one car to each end of the other
+                dist = np.hypot(d[..., 0], d[..., 1])
+                k = np.unravel_index(dist.argmin(), dist.shape)
+                if dist[k] >= 2 * CAR_HALF:
+                    continue
+                way = d[k] / dist[k] if dist[k] > 1e-6 else np.array([1.0, 0.0])  # from i to j
+                push = way * (2 * CAR_HALF - dist[k]) / 2
+                p[i] -= push
+                p[j] += push
+                closing = float((vel[i] - vel[j]) @ way)
+                if closing > 0:
+                    swap = way * closing * (1 + BOUNCE) / 2
+                    vel[i] -= swap
+                    vel[j] += swap
 
     @property
     def map(self) -> str:
@@ -709,6 +901,25 @@ class RaceTrack(World):
         return self.CUM[g] + u[rows, j] * self.SEGLEN[g], np.sqrt(d2[rows, j]), seg
 
     def _sense(self, p: np.ndarray, heading: np.ndarray, seg: np.ndarray, who: np.ndarray) -> np.ndarray:
+        """Distance along each sensor ray to the first thing in its way, up to the sensor range:
+        a wall, an obstacle, or (sandbox) another car. The reading doesn't say which."""
+        out = self._sense_walls(p, heading, seg, who)
+        t0 = time.perf_counter()
+        rows, obs = self._near(p, who, self.range)
+        shapes = self.OB[obs]
+        if self.see_cars:
+            cars = np.flatnonzero(~self.done)  # cars that are out or home are ghosts
+            r, c = np.nonzero((who[:, None] != cars[None]) & (who[:, None] // self.group == cars[None] // self.group))
+            c = cars[c]
+            bodies = np.column_stack([self.pos[c], self.heading[c], np.full(len(c), BODY + CAR_HALF),
+                                      np.full(len(c), CAR_HALF), np.zeros(len(c))])
+            rows, shapes = np.concatenate([rows, r]), np.vstack([shapes, bodies])
+        if rows.size:
+            np.minimum.at(out, rows, _ray_shapes(p[rows], heading[rows, None] + self.angles, shapes))
+        self.timings["sensors"] = self.timings.get("sensors", 0.0) + time.perf_counter() - t0
+        return out
+
+    def _sense_walls(self, p: np.ndarray, heading: np.ndarray, seg: np.ndarray, who: np.ndarray) -> np.ndarray:
         """Distance along each sensor ray to the first wall, up to the sensor range.
 
         Only walls a ray can reach are tested. A ray leaves the car's own road before
@@ -778,6 +989,10 @@ class RaceTrack(World):
             u = np.maximum(u - SCRUB * np.abs(w) * DT, 0.0)
             vel = np.stack([u * np.cos(new_h) - w * np.sin(new_h), u * np.sin(new_h) + w * np.cos(new_h)], axis=1)
             p = self.pos[idx] + vel * DT
+            if self.bump and len(idx) > 1:
+                self._bump(p, new_h, vel)
+                u = np.maximum(vel[:, 0] * np.cos(new_h) + vel[:, 1] * np.sin(new_h), 0.0)
+                w = -vel[:, 0] * np.sin(new_h) + vel[:, 1] * np.cos(new_h)
             length = self.length[idx]
             s, lateral, seg = self._locate(p, self.seg[idx], idx)
             ds = (s - self.s[idx] + length / 2) % length - length / 2
@@ -810,17 +1025,18 @@ class RaceTrack(World):
             self.last_gain[idx[gained]] = self.t
 
             limit = self.limit_a[idx]
-            crash = lateral > self.config["width"] / 2 - CAR_HALF
-            wrong_way = self.progress[idx] < -5
+            crash = lateral > self.width_a[idx] / 2 - CAR_HALF
+            hit = self._hits_obstacle(p, new_h, idx)
+            wrong_way = self.progress[idx] < self.start[idx] - 5
             stalled = (self.t - self.last_gain[idx]) > STALL_SECONDS / DT
             finished = self.progress[idx] >= laps * length
             timeout = self.t >= limit
             bonus = 1 - self.t / limit[finished]  # faster = bigger bonus
             reward[idx[finished]] += bonus
             parts["finish bonus"][idx[finished]] = bonus
-            out = crash | wrong_way | stalled | finished | timeout
+            out = crash | hit | wrong_way | stalled | finished | timeout
             for k in np.flatnonzero(out):
-                events[idx[k]] = ("finished" if finished[k] else "crash" if crash[k] else
+                events[idx[k]] = ("finished" if finished[k] else "crash" if crash[k] else "hit an obstacle" if hit[k] else
                                   "wrong way" if wrong_way[k] else "stalled" if stalled[k] else "timeout")
             self.done[idx[out]] = True
             self.terminated[idx[out & ~timeout]] = True  # only the clock is a cut-off
@@ -840,7 +1056,7 @@ class RaceTrack(World):
         tr = self.tr
         allpts = np.vstack([tr.left, tr.right])
         return {"type": "track", "map": self.map, "center": tr.center, "left": tr.left, "right": tr.right,
-                "bounds": [*allpts.min(axis=0), *allpts.max(axis=0)], "width": self.config["width"],
+                "bounds": [*allpts.min(axis=0), *allpts.max(axis=0)], "width": tr.width,
                 "start": [*tr.center[0], tr.heading0], "length": tr.length,
                 "sensor_angles": self.angles, "sensor_range": self.range}
 
@@ -900,7 +1116,7 @@ class RaceTrack(World):
         extra = {}
         if v.stop - v.start <= 8:  # a small field (a sandbox race): every car's trail
             extra["trails"] = [lap_trail(i, 400).tolist() for i in range(v.stop - v.start)]
-        return {**extra,"x": self.pos[v, 0], "y": self.pos[v, 1], "heading": self.heading[v],
+        return {**extra, "obstacles": np.round(self.OB[self.ob_view[self.view]], 2), "x": self.pos[v, 0], "y": self.pos[v, 1], "heading": self.heading[v],
                 "speed": self.speed[v] / MAX_SPEED, "done": self.done[v], "finished": self.finished[v],
                 "laps": self.progress[v] / self.length[v], "rays": self.rays[v][focus], "trail": trail,
                 "slide": np.clip(np.abs(self.slide[v]) / SLIDE_SCALE, 0, 1), "braking": self.braking[v],

@@ -289,7 +289,7 @@ def test_settings_are_saved_and_defaults_come_from_code(tmp_path):
     store = ProjectStore(tmp_path)
     p = store.new_run("self-driving-cars", "neuroevolution")
     d = p.defaults()
-    assert d["world"]["sensors"] == "15" and d["world"]["stage1_rounds"] == 10
+    assert d["world"]["sensors"] == "16" and d["world"]["train_obstacles"] is False and d["world"]["stage1_rounds"] == 10
     assert d["learner"]["population"] == 50 and d["stop"]["patience"] == 0
     assert d["run"]["snapshot_every"] == 10
     p.update_config(world={"laps": 3}, learner={"hidden": 4}, stop={"patience": 7}, run={"snapshot_every": 5})
@@ -423,6 +423,59 @@ def test_ppo_learns_and_saves():
 
 
 # ================================================================ sandbox
+def test_obstacles_move_every_round_and_are_seen_and_hit():
+    w, _ = make("track", "random", {"sensors": "16", "train_obstacles": True, "test_obstacles": True, "stage1_obstacles": 6})
+    m = w.maps()["train"][0]
+    w.set_round(0)
+    first = w.obstacles(m)
+    assert len(first) > 0 and np.array_equal(first, w.obstacles(m))  # same round, same spots
+    test = w.obstacles("circuit 1")
+    w.set_round(1)
+    assert not np.array_equal(first, w.obstacles(m))  # a new round moves them...
+    assert np.array_equal(test, w.obstacles("circuit 1"))  # ...but not on the unseen tracks
+    w.config["train_obstacles"] = False
+    assert len(w.obstacles(m)) == 0
+    for barrel in (1, 0):  # one placed 20 m ahead: read by the sensor, then driven into
+        w.reset(1, m)
+        h = w.heading[0]
+        at = w.pos[0] + 20 * np.array([np.cos(h), np.sin(h)])
+        w.OB, w.ob_rows, w.ob_view = np.array([[*at, h, 1, 1, barrel]]), np.array([[0]]), [slice(0, 1)]
+        seen = w._sense(w.pos, w.heading, w.seg, np.arange(1))[0]
+        assert abs(seen[w.sensor_degs.index(0)] - 19) < 1e-6
+        for _ in range(200):
+            st = w.step(np.array([[0.0, 0.5, 0.0]]))
+            if st.done[0]:
+                break
+        assert st.info["events"][0] == "hit an obstacle" and not w.success()[0]
+
+
+def test_a_tracks_width_works_like_the_runs_width_setting():
+    w, _ = make("track", "random")
+    narrow, _ = make("track", "random", {"width": 7})
+    a, b = w.track("circuit 1 · width 7"), narrow.track("circuit 1")
+    assert a.width == b.width == 7 and np.array_equal(a.center, b.center)
+    assert w.track("circuit 1").width == 10
+    w.reset(1, "circuit 1 · width 7")
+    assert w.width_a[0] == 7 and w.render_spec()["width"] == 7
+    assert w.track("circuit 1 · width 7, clockwise").width == 7
+
+
+def test_cars_can_collide_and_see_each_other():
+    w, _ = make("track", "random", {"sensors": "16"})
+    go = np.array([[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    for solid in (True, False):
+        w.config.update(race_collisions=solid, race_see_cars=solid)
+        w.reset(2, "circuit 1")
+        assert (w.progress[1] < w.progress[0]) == solid  # a grid only if cars are solid
+        w.pos[1] = w.pos[0] - 8 * np.array([np.cos(w.heading[0]), np.sin(w.heading[0])])
+        w.heading[1] = w.heading[0]
+        ahead = w._sense(w.pos, w.heading, w.seg, np.arange(2))[1, w.sensor_degs.index(0)]
+        assert (ahead < 8) == solid
+        for _ in range(45):
+            w.step(go)
+        assert (w.speed[0] > 1) == solid  # the parked car got shunted, or driven through
+
+
 def test_sandbox_races_saved_models_and_a_person(tmp_path):
     from rllab.core.sandbox import Sandbox
     store = ProjectStore(tmp_path)
@@ -437,6 +490,10 @@ def test_sandbox_races_saved_models_and_a_person(tmp_path):
     try:
         opts = {o["run"]: o for o in sb.options()}
         assert set(opts) == {evo, ppo} and opts[evo]["policies"][0]["policy"] == "latest"
+        sb.setup(race={"laps": 1, "obstacles": 1, "collisions": 1, "see_cars": 1})
+        assert sb.snapshot()["race"]["laps"] == 1
+        with pytest.raises(ValueError):
+            sb.setup(race={"laps": 99})
         sb.setup("circuit 777", [{"run": evo, "policy": "latest"}, {"run": ppo, "policy": "latest"}], human=True)
         assert [e["run"] for e in sb.entrants] == [evo, ppo, "you"] and sb.n == 3
         sb.drive(1, 1, 0)  # full left, full throttle

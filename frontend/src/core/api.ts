@@ -178,13 +178,14 @@ export const api = {
   save: (id: string) => post(`/api/projects/${id}/save`),
   newRun: (body: { scenario: string; model: string; name?: string; copy_from?: string | null }) =>
     post<ProjectInfo>("/api/runs", body),
+  history: (id: string) => get<RoundRecord[]>(`/api/runs/${id}/history`), // works for closed runs too
   rename: (id: string, name: string) => post(`/api/projects/${id}/rename`, { name }),
   remove: (id: string) => fetch(`/api/projects/${id}`, { method: "DELETE" }).then((r) => json(r)),
   evaluate: (id: string, policy: Policy = "latest") => post<EvalResult>(`/api/projects/${id}/evaluate?policy=${policy}`),
   evals: (id: string) => get<EvalResult[]>(`/api/projects/${id}/evals`),
   chapters: () => get<Chapter[]>("/api/chapters"),
   sandbox: (scenario: string) => get<SandboxInfo>(`/api/sandbox/${scenario}`),
-  sandboxSetup: (scenario: string, body: { map?: string; entrants?: Entrant[]; human?: boolean; laps?: number }) =>
+  sandboxSetup: (scenario: string, body: { map?: string; entrants?: Entrant[]; human?: boolean; race?: Partial<RaceOptions> }) =>
     post<SandboxInfo>(`/api/sandbox/${scenario}/setup`, body),
   sandboxControl: (scenario: string, body: { action: string; speed?: number; focus?: number }) =>
     post(`/api/sandbox/${scenario}/control`, body),
@@ -202,9 +203,15 @@ export type SandboxInfo = {
   styles: string[]; obs_labels: string[]; action_labels: string[]; obs_groups?: [string, number][]; options: SandboxOption[]; max_entrants: number;
   track_params: Record<string, ParamSpec[]>; // shape settings per track style
 };
+/** The race's own options (RACE_OPTIONS in sandbox.py); the on/off ones are 0 or 1. */
+export type RaceOptions = {
+  laps: number; obstacles: number; obstacles_per_km: number;
+  spots: number; // which random spots the obstacles stand in
+  collisions: number; see_cars: number;
+};
 export type SandboxSnap = {
   id: string; running: boolean; speed: number; map: string;
-  race_laps?: number; // how many laps every car drives
+  race: RaceOptions;
   t: number; seconds: number; n: number; alive: number;
   scores: number[]; done: boolean[]; focus: number; auto_focus: boolean;
   entrants: {

@@ -53,6 +53,15 @@ older behaviour: reset the run, or start a new one, to train on today's code. Ch
 that only add a setting, or a new option for one, don't need a new version: each run
 keeps its own settings.
 
+**Compare runs**, below a scenario's runs once there are two, puts up to eight of them on
+one chart: average score, best score or the share of runs finished, against rounds,
+training time or steps. Under it are where each run ended up and **the settings that
+differ** between them. That list is the point of the page: if two runs differ in one
+setting, a gap between their curves can be put down to it (or to chance: two runs with
+the same settings differ too). If they differ in three, it can't be put down to any one.
+Time is worth a look as well as rounds, since a round of one model can cost much more
+than a round of another.
+
 ## A run's two modes
 
 Each run has two modes, switched at the top of its page.
@@ -223,7 +232,7 @@ rllab/                        the RL package
     self_driving_cars/        __init__.py, world.py, chapter.md
 backend/server.py             FastAPI: REST for actions, a WebSocket for live frames
 frontend/src/
-  core/                       app shell, model page, sandbox page, charts, controls,
+  core/                       app shell, model page, compare and sandbox pages, charts, controls,
                               chapters, learners/ (brain panels: qtable, network + PPO)
   scenarios/<name>/view.tsx   how each scenario's world is drawn
 data/<scenario>/<model>/<run>/  each run's data (see below)

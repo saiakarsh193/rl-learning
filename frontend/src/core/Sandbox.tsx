@@ -3,13 +3,15 @@
 // saved data. Changing the track or the lineup puts the cars back on the grid.
 //
 //   top      track: a preset (the models' own tracks) or a custom one (style, seed,
-//            shape settings), and the lineup
+//            shape settings), the lineup, and the race's options: laps, obstacles, and
+//            whether cars collide and see each other
 //   centre   the race (full screen with F), then the results
 //   right    the brain of the car you're following, whichever model it is
 
 import { useEffect, useRef, useState } from "react";
 import {
-  api, drive, type Entrant, type ParamSpec, type Policy, type SandboxInfo, type SandboxOption, type SandboxSnap, useLab,
+  api, drive, type Entrant, type ParamSpec, type Policy, type RaceOptions, type SandboxInfo, type SandboxOption,
+  type SandboxSnap, useLab,
 } from "./api";
 import { Icon, ParamField, Segmented, SpeedControl, Toggle } from "./controls";
 import { fmt, fmtTime } from "./lib";
@@ -28,12 +30,13 @@ export function SandboxView({ scenario, onError, onChapter }: Props) {
 
   const ctl = (action: string, extra: object = {}) =>
     api.sandboxControl(scenario, { action, ...extra }).catch((e) => onError(e.message));
-  const setup = (body: { map?: string; entrants?: Entrant[]; human?: boolean; laps?: number }) => {
+  const setup = (body: { map?: string; entrants?: Entrant[]; human?: boolean; race?: Partial<RaceOptions> }) => {
     setBusy(true);
     api.sandboxSetup(scenario, body).catch((e) => onError(e.message)).finally(() => setBusy(false));
   };
   const lineup: Entrant[] = snap.entrants.filter((e) => e.run !== "you").map((e) => ({ run: e.run, policy: e.policy }));
   const human = snap.entrants.some((e) => e.run === "you");
+  const race = snap.race;
 
   return (
     <div className="project sandbox">
@@ -72,21 +75,33 @@ export function SandboxView({ scenario, onError, onChapter }: Props) {
               <Icon name="trash" size={12} /> Clear lineup
             </button>
           )}
-          <div className="sb-race">
-          <label className="sb-laps" title="How many laps every car drives (1–20)">
-            <span>Laps</span>
-            <input type="number" min={1} max={20} key={snap.race_laps ?? 2} defaultValue={snap.race_laps ?? 2} disabled={busy}
-              onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
-              onBlur={(e) => {
-                const n = Math.round(Number(e.target.value));
-                if (n >= 1 && n <= 20 && n !== (snap.race_laps ?? 2)) setup({ laps: n });
-                else e.target.value = String(snap.race_laps ?? 2);
-              }} />
-          </label>
+        </div>
+        <div className="sb-lineup">
+          <span className="sb-label">Race</span>
+          <NumberBox label="Laps" title="How many laps every car drives (1–20)" value={race.laps} min={1} max={20}
+            disabled={busy} onChange={(laps) => setup({ race: { laps } })} />
           <span className="sb-divider" />
+          <Toggle checked={!!race.obstacles} onChange={(v) => setup({ race: { obstacles: v ? 1 : 0 } })} label="Obstacles" />
+          {!!race.obstacles && (
+            <>
+              <NumberBox label="per km" title="How many barrels and boxes stand on each kilometre of track (1–20)"
+                value={race.obstacles_per_km} min={1} max={20} disabled={busy}
+                onChange={(n) => setup({ race: { obstacles_per_km: n } })} />
+              <button className="btn ghost small" disabled={busy} title="Move them to new random spots"
+                onClick={() => setup({ race: { spots: (race.spots + 1) % 10000 } })}>
+                <Icon name="shuffle" size={13} /> Shuffle
+              </button>
+            </>
+          )}
+          <span className="sb-divider" />
+          <span title="Cars bump into each other instead of passing through. They start on a staggered grid, in lineup order.">
+            <Toggle checked={!!race.collisions} onChange={(v) => setup({ race: { collisions: v ? 1 : 0 } })} label="Cars collide" />
+          </span>
+          <span title="Each car's distance sensors stop at the other cars, as they do at walls and obstacles">
+            <Toggle checked={!!race.see_cars} onChange={(v) => setup({ race: { see_cars: v ? 1 : 0 } })} label="Sensors see other cars" />
+          </span>
           <div className="sb-you">
             <Toggle checked={human} onChange={(v) => setup({ human: v })} label="Drive a car yourself" />
-          </div>
           </div>
         </div>
       </div>
@@ -119,6 +134,24 @@ export function SandboxView({ scenario, onError, onChapter }: Props) {
           onToggle={() => ctl(snap.running ? "pause" : "play")} onRestart={() => ctl("restart")} />
       )}
     </div>
+  );
+}
+
+/** A small number field that applies on Enter or when you leave it, and snaps back if it's out of range. */
+function NumberBox({ label, title, value, min, max, disabled, onChange }: {
+  label: string; title: string; value: number; min: number; max: number; disabled?: boolean; onChange: (n: number) => void;
+}) {
+  return (
+    <label className="sb-num" title={title}>
+      <span>{label}</span>
+      <input type="number" min={min} max={max} key={value} defaultValue={value} disabled={disabled}
+        onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+        onBlur={(e) => {
+          const n = Math.round(Number(e.target.value));
+          if (n >= min && n <= max && n !== value) onChange(n);
+          else e.target.value = String(value);
+        }} />
+    </label>
   );
 }
 
@@ -285,10 +318,12 @@ function TrackHelp({ style }: { style: string }) {
         <h5>For both</h5>
         <p><b>Size</b> scales the track's outline. 1 is the size the models train on; 2 makes the straights between
           corners twice as long. The corners stay as tight, and the road stays the same width.</p>
+        <p><b>Width</b> is the metres between the walls. Corners are sized in track widths, so a narrower
+          track also has tighter ones, and the same seed gives a somewhat different track. Narrower is harder.</p>
         <p><b>Clockwise</b> mirrors the track so it runs the other way round. Tracks are built anticlockwise,
           so they turn left more than right; a clockwise one turns right more, so every left-hander becomes a
           right-hander. Some of the training tracks run clockwise for that reason.</p>
-        <p>The defaults (size 1, {style === "circuit" ? "corners 0, hairpins 0.35, chicanes 0.55" : "turns 8, curviness 1"},
+        <p>The defaults (size 1, width 10, {style === "circuit" ? "corners 0, hairpins 0.35, chicanes 0.55" : "turns 8, curviness 1"},
           anticlockwise) build the same kind of track the models train and test on. If no track fits your settings, try another
           seed, a bigger size, or fewer corners.</p>
       </div>

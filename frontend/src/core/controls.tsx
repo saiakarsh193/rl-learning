@@ -19,6 +19,7 @@ const PATHS: Record<string, ReactNode> = {
   chevron: <path d="M9 6l6 6-6 6" />,
   trash: <><path d="M4 7h16" /><path d="M9 7V4h6v3" /><path d="M6 7l1 13h10l1-13" /></>,
   pencil: <><path d="M4 20h4L19 9l-4-4L4 16z" /><path d="M13.5 6.5l4 4" /></>,
+  shuffle: <><path d="M4 7h3l10 10h3" /><path d="M4 17h3l3-3" /><path d="M14 10l3-3h3" /><path d="M18 4.5L20.5 7 18 9.5" /><path d="M18 14.5l2.5 2.5-2.5 2.5" /></>,
   plus: <><path d="M12 5v14" /><path d="M5 12h14" /></>,
   save: <><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z" /><path d="M8 3v5h7V3" /><rect x="8" y="13" width="8" height="5" rx="1" /></>,
   book: <><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z" /><path d="M4 21V5" /></>,

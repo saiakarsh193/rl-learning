@@ -475,6 +475,7 @@ class Project:
         """Does the best policy (no exploration) complete every training map?"""
         if self._eval_world is None:
             self._eval_world = self.world_cls(dict(self.world_config), EVAL_SEED)
+        self._eval_world.update_config(self.world.config)  # settings changed since it was built
         maps = self.world.maps()["train"]
         if self.world_cls.batch_maps and len(maps) > 1:
             runs = run_policy_many(self.learner, self._eval_world, maps)
@@ -1039,6 +1040,18 @@ class ProjectStore:
             shutil.rmtree(folder)
         elif not project:
             raise KeyError(pid)
+
+    def history(self, pid: str) -> list[dict]:
+        """A run's finished rounds, from memory if it's open, else from its file."""
+        project = self.open.get(pid)
+        if project:
+            with project.lock:
+                return jsonable(list(project.records))
+        path = self._folder(pid) / "rounds.jsonl"
+        if not path.exists():
+            return []
+        with open(path, encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
 
     def list(self) -> list[dict]:
         """Every run, open or saved, newest activity first."""

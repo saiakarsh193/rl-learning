@@ -1,11 +1,11 @@
 ---
 title: Self-driving cars
-summary: Cars with fifteen distance sensors learn to drive, two ways: by evolution and by reinforcement learning. Then they race circuits they've never seen, each other, and you.
+summary: Cars with sixteen distance sensors learn to drive, two ways: by evolution and by reinforcement learning. Then they race circuits they've never seen, each other, and you.
 ---
 
 # Self-driving cars
 
-**The project:** fifty cars on a race track, each with fifteen distance sensors and a tiny
+**The project:** fifty cars on a race track, each with sixteen distance sensors and a tiny
 neural network. At first they're random: most spin or drive straight into a wall. Two
 models learn to drive from there, in completely different ways, and then face racing
 circuits they have **never seen**. In the **sandbox** you can race any of them, from any
@@ -17,17 +17,17 @@ what the two models do with that. Each model's technique has its own chapter:
 
 ## What a car sees and does
 
-A car has no map and doesn't know where it is. Each tick it gets 20 numbers, in three groups:
+A car has no map and doesn't know where it is. Each tick it gets 21 numbers, in three groups:
 
-- **Fifteen distance sensors**, named by their angle from straight ahead, to the
-  left or right of the nose: **5°**, **20°**, **30°**, **45°**, **60°** and **90°** on
+- **Sixteen distance sensors**, named by their angle from straight ahead, to the
+  left or right of the nose: one dead **ahead**, then **5°**, **20°**, **30°**, **45°**, **60°** and **90°** on
   each side fan out from the front; **135°** on each side look back over the
   shoulders, and one looks straight **behind**. The front ones are packed closest, where
-  corners are judged; the pair at 5° looks straight ahead and, by which one is shorter,
-  tells which way the road bends. The ones looking back matter little when racing
+  corners are judged; the pair at 5° tells, by which one is shorter, which way the road
+  bends. The one dead ahead catches an obstacle that would fit between those two. The ones looking back matter little when racing
   forwards, but tell a car that has spun or is sliding which way the road went.
-  (Settings → *Distance sensors* also offers 3, 5, 7, 11 and 17.) Each reports how far the
-  nearest wall is along its ray, scaled to 0…1, where 1 means nothing within range. The
+  (Settings → *Distance sensors* also offers 3, 5, 7, 11, 15 and 17.) Each reports how far the
+  nearest wall or obstacle is along its ray, scaled to 0…1, where 1 means nothing within range. The
   range is 60 m, six track widths: enough to see a hairpin coming while there's still
   room to brake. Click a car to see its rays: red dots mean a wall is close.
 - Its own **speed**, and how much it is **sliding** sideways (−1…1; a driver feels this
@@ -97,7 +97,7 @@ Simple, but with the things that make racing hard:
 So arriving too fast means sliding into the wall. A good driver brakes in a straight
 line before the corner (watch for the red **brake light**), turns in, and accelerates out.
 
-A car is out when it **crashes** (leaves the track), **stalls** (no new ground in 3 s),
+A car is out when it **crashes** (leaves the track), **hits an obstacle**, **stalls** (no new ground in 3 s),
 goes the **wrong way**, **finishes** its laps, or hits the **time limit**.
 
 ## Two kinds of track
@@ -246,16 +246,48 @@ solving the loops early or a slow patch after a stage change shouldn't end it.
 
 ![Training, generation 0: the round's tracks under the heading (the one being driven highlighted), all the cars on the grid, the timing tower, and car #1's network on the right.](images/training-view.jpg)
 
+### Obstacles
+
+**Barrels and boxes** can stand on the road. They're off by default: switch on *Obstacles in
+training*, *Obstacles in tests* or both in a run's settings. Then there are 4 per kilometre
+in stage 2, 6 in stage 3 and 4 in tests. A car that touches one is out, just as with a wall.
+
+- **They're spawned, not part of the track.** Every round puts them in new random spots.
+  Fixed ones would be memorised along with the corners; moving ones can only be dealt with
+  by looking. Within a round every car faces the same ones, so scores stay comparable.
+- **No new input.** A sensor reports the distance to the first thing in its way and doesn't
+  say what it is. So a car isn't told "obstacle": it sees a short reading with open road
+  beside it, and has to learn that the way past is on the open side. That's also why the
+  skill can carry over to other things on the road, like another car in the sandbox.
+- **There's always a way past.** Each one stands towards one side, with room to pass on the
+  other. None stand near the start line, in the tightest bends, or close behind another.
+- **None in stage 1:** steering comes first. A car that can't hold a lane yet learns
+  nothing from being knocked out by a barrel.
+- **In tests** they stand in random spots that stay the same for each test
+  track, so every policy is tested on the same ones.
+
+What to expect: scores move around more from round to round, because some rounds put the
+obstacles in harder places than others. Look at the trend, not at single rounds.
+
+The numbers per kilometre are settings too, one per stage and one for tests. Changes apply
+from the next round. When comparing two runs' test results, check that both were tested with
+obstacles or both without.
+
+What they don't teach: obstacles stand still. Judging a car that is itself moving,
+braking or coming from behind is a different skill, which would need cars that train
+against each other. In training, cars still drive through one another.
+
 **Settings** (the world tab) has a block per stage: its *Rounds* (0 skips the stage),
-*Tracks* (how many different tracks it trains on) and *Laps*, and for stage 3 its
-circuits' *Size* and *Corners*. Rounds and laps apply at once; tracks, size and corners
+*Tracks* (how many different tracks it trains on), *Laps* and *Obstacles*, and for stage 3
+its circuits' *Size* and *Corners*. Rounds, laps and obstacles apply at once; tracks, size and corners
 wait for a reset. The round limit (70) is under the stop conditions in the Run tab: keep
 it at the total of the stages, or past the end the last stage simply carries on.
 
 **What gets saved.** The plan is written to the run's `project.json` as one block:
-every stage with the rounds it covers, its laps, and each of its tracks in full (style,
-seed, every shape setting, width and length), plus the unseen test tracks. A track is
-rebuilt exactly from its style, seed and settings, so any run can be replayed later.
+every stage with the rounds it covers, its laps, its obstacles per km, and each of its
+tracks in full (style, seed, every shape setting, width and length), plus the unseen test
+tracks. A track is rebuilt exactly from its style, seed and settings, and a round's
+obstacles from the track and the round's number, so any run can be replayed later.
 
 ## Score: distance, quality, then speed
 
@@ -314,7 +346,7 @@ then cars that are **OUT**. Each track keeps its **record**, the fastest finish 
 
 ## Two models, one task
 
-Both models use the same car, the same 20 inputs and 3 outputs, and the same shape of
+Both models use the same car, the same 21 inputs and 3 outputs, and the same shape of
 brain: a network with one hidden layer of 8 neurons,
 
 $$h = \tanh(W_1 x + b_1) \qquad \text{action} = \tanh(W_2 h + b_2)$$
@@ -380,7 +412,7 @@ comes and goes. That's not a bug in the learner. **A learner can only be as good
 situations it trained on**, and when the training doesn't demand a skill, whether it
 shows up is down to luck. That's what the circuit stages of the training plan are for.
 
-That's why stages 2–4 exist, and why they end on bigger circuits with more corners:
+That's why stages 2 and 3 exist, and why they end on bigger circuits with more corners:
 the more kinds of corner and combinations of corners it trains on, the less is left to
 luck on a track it has never seen.
 
@@ -411,6 +443,7 @@ The **Sandbox** (last in the list on the left) races saved models against each o
   | circuit | *Corners* | how many corners (0 = a random 9 to 14) | 0 |
   | circuit | *Hairpins* | the share of corners pulled in deep, which become hairpins | 0.35 |
   | circuit | *Chicanes* | the chance a long straight gets a chicane, a quick left-right wiggle added on top of the corners | 0.55 |
+  | both | *Width* | metres between the walls. Corners are sized in track widths, so a narrower track also has tighter corners, and the same seed gives a somewhat different track | 10 |
   | both | *Clockwise* | mirrors the track so it runs clockwise: every left-hander becomes a right-hander | off |
 
   The same style, seed and settings always build the same track, and its name says
@@ -418,12 +451,25 @@ The **Sandbox** (last in the list on the left) races saved models against each o
   1, 2, 3… are the presets. The presets also follow two rules a custom track drops: a
   loop must have at least one bend about a track width tight, and a circuit must be
   500–800 m with at least one hairpin. So any settings can work, as long as the walls
-  don't fold or touch.
+  don't fold or touch. *Width* works just like a run's own *Track width* setting, so a
+  sandbox track at 7 m is the one a run with 7 m tracks would train on.
   The sandbox opens on a big, twisty circuit (*seed* 7673, *Size* 2, *Corners* 16) with a
   166° right-hand hairpin, sharper than any corner on the default training tracks: a good
   test of whether a model learned to drive or learned its tracks.
-- **Laps:** how many laps every car drives, 2 unless you change it. The time limit grows
-  with the laps.
+- **Race options:**
+  - *Laps*: how many laps every car drives, 2 unless you change it. The time limit grows
+    with the laps.
+  - *Obstacles*: off, or on with so many per km. *Shuffle* moves them; otherwise they stay
+    put, so a race can be repeated.
+  - *Cars collide*: cars are solid. Two that touch push each other apart and trade speed, so
+    a bump can send one into the wall. Off, they pass through each other.
+  - *Sensors see other cars*: a car's rays stop at the other cars too. With this on and
+    collisions off you can watch how a policy reacts to traffic without paying for its
+    mistakes; the other way round, cars hit each other blind.
+
+  With either of the last two on, the cars start on a **staggered grid** in lineup order,
+  since they can't all stand on one spot. A car that's out or has finished is a ghost: it
+  stays on screen, but nothing hits or sees it.
 - **Lineup:** add cars from either model: its *latest* policy or any saved
   snapshot (Neuroevolution saves every 10 generations, PPO every 5 rounds). The same one
   twice is fine.
@@ -432,13 +478,16 @@ The **Sandbox** (last in the list on the left) races saved models against each o
   the middle, pointing up, and the track turns and slides past it, zooming out as you
   speed up. That's much easier than following a tiny car round the map. While it's open
   the arrow keys always drive; closing it takes your car out of the race. You see the
-  track; they see 20 numbers.
+  track; they see 21 numbers.
 
 Click any car to see its network, whichever model it belongs to. Nothing learns in the
 sandbox, and it saves nothing: it only reads the models' data.
 
 Things worth racing: generation 1 against the latest (what training bought), Neuroevolution
-against PPO on a circuit neither has seen, and yourself against the best of them.
+against PPO on a circuit neither has seen, and yourself against the best of them. A
+narrower *Width* shows how each model copes with less room and tighter corners. With
+collisions and *Sensors see other cars* on, a policy trained with obstacles against one
+trained without shows whether avoiding barrels helps with cars.
 
 ## Things to try
 
@@ -451,6 +500,7 @@ These change the world, in either model's *Settings*:
 | Stage 3 *Size* 2, *Corners* 20 | Even longer, busier circuits for the last stage. |
 | Every stage's *Clockwise* 0 | Only anticlockwise tracks, the left-heavy diet: try the result on a clockwise track in the sandbox. |
 | `sensors` 11, 5 or 3 | Less to see. Can it still take tight corners? |
+| *Obstacles in training* on | A bumpier learning curve. Race the result against a run trained without them, with obstacles on in the sandbox. |
 | `width` 7 | Narrower tracks punish wobbly drivers. |
 | `laps` 1 vs 3 | More laps: a mistake late in the race costs more, so steadiness matters more. |
 
@@ -490,6 +540,9 @@ version of the world it was trained in.
 19. **Clockwise tracks** in every stage and **sharper hairpins** in stage 3, so right-handers
     and near-U-turns are part of training (see *Which way round* under *How a track is built*).
 
+20. **Obstacles** (optional) in new random spots every round, and a **sensor dead ahead** (16 in all) to
+    see them with. In the sandbox, cars can collide and see each other.
+
 ## In the code
 
 - `rllab/scenarios/self_driving_cars/__init__.py`: the scenario and its two models
@@ -498,6 +551,7 @@ version of the world it was trained in.
   ring wobbled by sine waves; `make_circuit`, a polygon with rounded corners and
   chicanes), the ray casting that finds wall distances for every car at once, and `step`:
   the physics (grip, downforce, sliding) for all cars at once, plus lap timing.
+  `place_obstacles` spawns the obstacles; `_bump` is the cars' collisions.
 - `rllab/core/learners/evolution.py` and `rllab/core/learners/ppo.py`: the two models.
 - `rllab/core/sandbox.py`: the sandbox. It loads saved policies from any model's data
   folder and drives one car each; a person's car takes its actions from the keyboard.

@@ -61,6 +61,7 @@ type State = {
   laps: number[]; rays: number[]; trail: number[][]; t: number;
   sensor_angles?: number[]; sensor_range?: number; // the selected car's own sensors, when they differ from the map's (sandbox)
   trails?: number[][][]; // every car's trail, for a small field (a sandbox race)
+  obstacles?: number[][]; // [x, y, angle, half length, half width, 1 = barrel / 0 = box]
   slide?: number[]; braking?: boolean[]; finish_t?: number[]; lap_times?: number[]; total_laps?: number;
 };
 type View = { W: number; H: number; scale: number; sx: (x: number) => number; sy: (y: number) => number };
@@ -108,6 +109,8 @@ export function TrackView({ spec, state, tags, focus, autoFocus, onSelect, size,
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(background, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // Like the cars, obstacles are drawn a little big on a small map, so they can be seen
+    for (const o of st.obstacles ?? []) drawObstacle(ctx, sx(o[0]), sy(o[1]), o, 0, Math.max(scale, thumb ? 2 : 3.5));
 
     // A race between a few named cars (the sandbox): every car keeps its own colour, and
     // every car's trail is drawn. In training, the selected car is blue and only its trail shows.
@@ -494,6 +497,41 @@ function bends(center: number[][], minCurvature: number): number[][] {
 // ---------------------------------------------------------------- the car
 const CAR_LENGTH = 4.4; // world units, nose to rear wing
 
+/** An obstacle: an orange-and-white barrel, or a striped box. turn rotates the world under it. */
+function drawObstacle(ctx: CanvasRenderingContext2D, x: number, y: number, [, , angle, hl, hw, barrel]: number[], turn: number, unit: number) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(-(angle + turn));
+  ctx.scale(unit, unit);
+  ctx.shadowColor = "rgba(0,0,0,0.5)";
+  ctx.shadowBlur = 4;
+  if (barrel) {
+    for (const [r, fill] of [[1, "#f07a1a"], [0.72, "#f6f2ea"], [0.42, "#f07a1a"]] as [number, string][]) {
+      ctx.fillStyle = fill;
+      ctx.beginPath();
+      ctx.arc(0, 0, hl * r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+  } else {
+    ctx.fillStyle = "#f5c518";
+    ctx.fillRect(-hl, -hw, 2 * hl, 2 * hw);
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.rect(-hl, -hw, 2 * hl, 2 * hw);
+    ctx.clip();
+    ctx.strokeStyle = "#1a1a1a";
+    ctx.lineWidth = hw * 0.45;
+    for (let k = -hl - 2 * hw; k < hl + 2 * hw; k += hw) {
+      ctx.beginPath();
+      ctx.moveTo(k, -hw);
+      ctx.lineTo(k + 2 * hw, hw);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+
 /** Tyre smoke behind a sliding car: puffs drift back from the rear wheels. */
 function drawSmoke(ctx: CanvasRenderingContext2D, x: number, y: number, heading: number, unit: number, slide: number, seed: number) {
   ctx.save();
@@ -648,6 +686,10 @@ export function ChaseView({ spec, state, index, labels, controls }: DriverViewPr
     }
     ctx.restore();
 
+    for (const o of st.obstacles ?? []) {
+      const [qx, qy] = toScreen(o[0], o[1]);
+      if (qx > -30 && qx < CHASE_W + 30 && qy > -30 && qy < CHASE_H + 30) drawObstacle(ctx, qx, qy, o, turn, zoom);
+    }
     // The other cars, then you, drawn on screen so they look the same as on the map
     const unit = zoom;
     for (let i = 0; i < st.x.length; i++) {
@@ -671,7 +713,7 @@ export function ChaseView({ spec, state, index, labels, controls }: DriverViewPr
   }, [s, st, index, labels, paths]);
 
   const speed = (st?.speed?.[index] ?? 0) * MAX_SPEED * 3.6;
-  const lap = Math.min(st?.total_laps ?? 1, Math.floor(st?.laps?.[index] ?? 0) + 1);
+  const lap = Math.min(st?.total_laps ?? 1, Math.floor(Math.max(0, st?.laps?.[index] ?? 0)) + 1);
   const [steer = 0, throttle = 0, brake = 0] = controls ?? [];
   return (
     <div className="chase">

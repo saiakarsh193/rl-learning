@@ -8,7 +8,9 @@ data/self-driving-cars/<model>/:
 """
 from . import world  # noqa: F401  registers the "track" world
 
-_TRACKS = {"sensors": "15"}  # the training plan's three stages are the world's own defaults
+# The training plan's three stages are the world's own defaults. Obstacles are off until a run
+# switches them on in its settings.
+_TRACKS = {"sensors": "16"}
 
 SCENARIO = {
     "title": "Self-driving cars",

@@ -1,6 +1,7 @@
 import { lazy, StrictMode, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, type Catalog, connect, useLab, watch } from "./core/api";
+import { CompareView } from "./core/Compare";
 import { ProjectView } from "./core/ProjectView";
 import { SandboxView } from "./core/Sandbox";
 import { NewRunDialog, Sidebar } from "./core/Sidebar";
@@ -26,11 +27,11 @@ function App() {
     connect();
     api.catalog().then(setCatalog, (e) => setLoadError(e.message));
     const last = localStorage.getItem(STORE_KEY);
-    if (last && (last.startsWith("sandbox:") || last.split(".").length === 3)) select(last);
+    if (last && (/^(sandbox|compare):/.test(last) || last.split(".").length === 3)) select(last);
   }, []);
 
   useEffect(() => {
-    watch(selected);
+    watch(selected?.startsWith("compare:") ? null : selected); // comparing reads saved history, no live stream
     if (selected) localStorage.setItem(STORE_KEY, selected);
     else localStorage.removeItem(STORE_KEY);
   }, [selected]);
@@ -45,6 +46,10 @@ function App() {
   // from a doc's link) opens its most recently used run, or offers to start one.
   function select(id: string) {
     setTab("lab");
+    if (id.startsWith("compare:")) {
+      setSelected(id);
+      return;
+    }
     if (!id.startsWith("sandbox:") && id.split(".").length === 2) {
       const [scenario, model] = id.split(".");
       const latest = library.filter((m) => m.scenario === scenario && m.model === model).sort((a, b) => b.updated - a.updated)[0];
@@ -96,7 +101,10 @@ function App() {
         <div className="lab">
           <Sidebar catalog={catalog} selected={selected} onSelect={select} onNewRun={(scenario, model) => setNewRun({ scenario, model })} />
           <main>
-            {selected?.startsWith("sandbox:") ? (
+            {selected?.startsWith("compare:") ? (
+              <CompareView key={`${selected} ${library.length > 0}`} catalog={catalog} scenario={selected.slice(8)}
+                onOpen={select} onError={setError} />
+            ) : selected?.startsWith("sandbox:") ? (
               <SandboxView key={selected} scenario={selected.slice(8)} onError={setError} onChapter={readChapter} />
             ) : watched && watched.id === selected ? (
               <ProjectView view={watched} catalog={catalog} onError={setError}
