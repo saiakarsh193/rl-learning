@@ -639,7 +639,8 @@ class RaceTrack(World):
         wsizes = np.array([len(t.left[::WALL_STRIDE]) for t in tracks])
         self.woff, self.wm = np.concatenate([[0], np.cumsum(wsizes)[:-1]])[g], wsizes[g]
         self.length = np.array([t.length for t in tracks])[g]
-        laps = np.array([self._laps.get(m, self.config["laps"]) for m in maps])
+        # "race_laps" (not a setting) is how the sandbox picks laps for every track
+        laps = np.array([self.config.get("race_laps") or self._laps.get(m, self.config["laps"]) for m in maps])
         self.laps_a = laps[g]  # this stage's laps on a training track, else the test laps
         self.limit_a = self.config["time_limit"] * self.laps_a * self.length / 1000 / DT  # ticks
         self.n = N = n * len(maps)
@@ -679,7 +680,7 @@ class RaceTrack(World):
 
     @property
     def laps(self) -> int:
-        return int(self._laps.get(self.map, self.config["laps"]))
+        return int(self.config.get("race_laps") or self._laps.get(self.map, self.config["laps"]))
 
     def watch(self, k: int) -> None:
         """Which of the tracks being driven render_spec() and render_state() show."""
@@ -881,18 +882,24 @@ class RaceTrack(World):
     def render_state(self, focus: int) -> dict:
         """The watched track's cars; focus is an index among them."""
         v = self._view()
-        trail = np.array([h[v][focus] for h in self.history] + [self.pos[v][focus]])
-        if len(trail) > 600:
-            trail = trail[np.linspace(0, len(trail) - 1, 600).astype(int)]
         lt = self.lap_ticks[v][:, :self.laps]
         mine = lt[focus][lt[focus] >= 0]
+
+        def lap_trail(i: int, cap: int) -> np.ndarray:
+            """Car i's path on its current lap only (its last lap, once it has finished)."""
+            done = np.sort(lt[i][lt[i] >= 0])  # ticks of the laps it has completed
+            lap = min(len(done), self.laps - 1)  # the lap it's on (0-based); a finisher's last
+            start = done[lap - 1] if lap > 0 else 0
+            k = -(-int(start) // 2)  # history holds every 2nd tick
+            path = np.array([h[v][i] for h in self.history[k:]] + [self.pos[v][i]])
+            if len(path) > cap:
+                path = path[np.linspace(0, len(path) - 1, cap).astype(int)]
+            return np.round(path, 2)  # centimetres are plenty, and keep the frame small
+
+        trail = lap_trail(focus, 600)
         extra = {}
         if v.stop - v.start <= 8:  # a small field (a sandbox race): every car's trail
-            path = np.stack([h[v] for h in self.history] + [self.pos[v]], axis=1)  # [cars, time, 2]
-            if path.shape[1] > 400:
-                path = path[:, np.linspace(0, path.shape[1] - 1, 400).astype(int)]
-            path = np.round(path, 2)  # centimetres are plenty, and keep the frame small
-            extra["trails"] = path
+            extra["trails"] = [lap_trail(i, 400).tolist() for i in range(v.stop - v.start)]
         return {**extra,"x": self.pos[v, 0], "y": self.pos[v, 1], "heading": self.heading[v],
                 "speed": self.speed[v] / MAX_SPEED, "done": self.done[v], "finished": self.finished[v],
                 "laps": self.progress[v] / self.length[v], "rays": self.rays[v][focus], "trail": trail,

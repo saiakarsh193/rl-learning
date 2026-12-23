@@ -71,7 +71,7 @@ exploration and learning off. This shows what it has *actually* learned.
 | | |
 |---|---|
 | **Maps** | *Training maps* it has practised on, and *unseen maps* it has never seen. |
-| **Race lineup** | *now* is the policy as it is today. Add saved earlier generations from the dropdown (★ marks the best so far), then *Start race*: one agent each, so you can watch generation 1, 50 and now race side by side. |
+| **Race lineup** | *latest* is the policy as it is today. Add saved earlier generations from the dropdown (★ marks the best so far), then *Start race*: one agent each, so you can watch generation 1, 50 and the latest race side by side. |
 | **Evaluate** | Runs one policy (the selected agent's) once on every map and shows where it succeeds, how fast, and the path it took. |
 
 **Settings** (the drawer on the right) hold the knobs, the stop conditions, how often to

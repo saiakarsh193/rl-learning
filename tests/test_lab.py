@@ -240,12 +240,12 @@ def test_snapshots_bring_back_earlier_rounds(tmp_path):
     q1 = p._policy(1).Q.copy()
     assert not np.array_equal(q1, p.learner.Q)  # an earlier, less trained table
 
-    p.set_mode("run", "maze 1", ["latest", 2, 1])  # two snapshots race "now"
+    p.set_mode("run", "maze 1", ["latest", 2, 1])  # two snapshots race the latest
     assert p.run_policies == [1, 2, "latest"] and p.n == 3
     p.step(3)
     time.sleep(0.2)
     snap = p.snapshot()
-    assert snap["run_labels"] == ["episode 1", "episode 2", "now (episode 6)"] and len(snap["done"]) == 3
+    assert snap["run_labels"] == ["episode 1", "episode 2", "latest (episode 6)"] and len(snap["done"]) == 3
     with pytest.raises(ValueError):
         p.set_mode("run", "maze 1", [3])  # not saved
 
@@ -478,7 +478,7 @@ def test_sandbox_api_and_keyboard_over_the_stream(tmp_path, monkeypatch):
                 if msg["watched"] and "info" in msg["watched"]:
                     break
             snap = msg["watched"]["snap"]
-            assert snap["labels"] == ["PPO · Run 1 · now", "You"] and msg["watched"]["spec"]["map"] == "loop 1"
+            assert snap["labels"] == ["PPO · Run 1 · latest", "You"] and msg["watched"]["spec"]["map"] == "loop 1"
             sb = server.sandboxes["self-driving-cars"]
             for _ in range(50):
                 if sb.human_target[1] == 1:

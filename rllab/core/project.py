@@ -519,7 +519,7 @@ class Project:
 
     def _label(self, policy) -> str:
         noun = self.learner_cls.round_noun
-        return f"now ({noun} {self.round})" if policy == LATEST else f"{noun} {policy}"
+        return f"latest ({noun} {self.round})" if policy == LATEST else f"{noun} {policy}"
 
     def _finish(self, kind: str, reason: str) -> None:
         self.running = False

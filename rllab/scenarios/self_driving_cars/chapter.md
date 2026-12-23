@@ -422,7 +422,9 @@ The **Sandbox** (last in the list on the left) races saved models against each o
   The sandbox opens on a big, twisty circuit (*seed* 7673, *Size* 2, *Corners* 16) with a
   166° right-hand hairpin, sharper than any corner on the default training tracks: a good
   test of whether a model learned to drive or learned its tracks.
-- **Lineup:** add cars from either model: its latest state (*now*) or any saved
+- **Laps:** how many laps every car drives, 2 unless you change it. The time limit grows
+  with the laps.
+- **Lineup:** add cars from either model: its *latest* policy or any saved
   snapshot (Neuroevolution saves every 10 generations, PPO every 5 rounds). The same one
   twice is fine.
 - **Drive one yourself:** a white car you drive with the arrow keys or WASD. Space starts
@@ -435,7 +437,7 @@ The **Sandbox** (last in the list on the left) races saved models against each o
 Click any car to see its network, whichever model it belongs to. Nothing learns in the
 sandbox, and it saves nothing: it only reads the models' data.
 
-Things worth racing: generation 1 against now (what training bought), Neuroevolution
+Things worth racing: generation 1 against the latest (what training bought), Neuroevolution
 against PPO on a circuit neither has seen, and yourself against the best of them.
 
 ## Things to try

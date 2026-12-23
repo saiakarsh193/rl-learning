@@ -184,7 +184,7 @@ export const api = {
   evals: (id: string) => get<EvalResult[]>(`/api/projects/${id}/evals`),
   chapters: () => get<Chapter[]>("/api/chapters"),
   sandbox: (scenario: string) => get<SandboxInfo>(`/api/sandbox/${scenario}`),
-  sandboxSetup: (scenario: string, body: { map?: string; entrants?: Entrant[]; human?: boolean }) =>
+  sandboxSetup: (scenario: string, body: { map?: string; entrants?: Entrant[]; human?: boolean; laps?: number }) =>
     post<SandboxInfo>(`/api/sandbox/${scenario}/setup`, body),
   sandboxControl: (scenario: string, body: { action: string; speed?: number; focus?: number }) =>
     post(`/api/sandbox/${scenario}/control`, body),
@@ -203,7 +203,9 @@ export type SandboxInfo = {
   track_params: Record<string, ParamSpec[]>; // shape settings per track style
 };
 export type SandboxSnap = {
-  id: string; running: boolean; speed: number; map: string; t: number; seconds: number; n: number; alive: number;
+  id: string; running: boolean; speed: number; map: string;
+  race_laps?: number; // how many laps every car drives
+  t: number; seconds: number; n: number; alive: number;
   scores: number[]; done: boolean[]; focus: number; auto_focus: boolean;
   entrants: {
     run: string; policy: Policy | null; name: string; label: string; viz: string;

@@ -321,7 +321,7 @@ input[type="range"]::-moz-range-thumb { width: 14px; height: 14px; border-radius
   display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 4px 0 10px; border-radius: 999px;
   background: var(--surface-3); border: 1px solid var(--border-strong); font-size: 12.5px; font-variant-numeric: tabular-nums;
 }
-.lineup-chip.now { border-color: rgba(242, 183, 5, 0.55); }
+.lineup-chip.latest { border-color: rgba(242, 183, 5, 0.55); }
 .lineup-chip .star { color: #f2b705; }
 .lineup-chip button {
   width: 20px; height: 20px; border-radius: 999px; border: 0; padding: 0; display: grid; place-items: center;
@@ -818,3 +818,10 @@ kbd { display: inline-block; min-width: 20px; padding: 1px 5px; margin-right: 3p
 .sb-now { height: 24px; padding: 0 8px; font-size: 11.5px; }
 .sb-run .sb-n { min-width: 16px; height: 16px; border-radius: 8px; background: var(--accent); color: #fff;
   display: inline-flex; align-items: center; justify-content: center; font-size: 10px; }
+
+/* Right end of the lineup row: the race's laps, then driving yourself */
+.sb-race { display: flex; align-items: center; gap: 14px; margin-left: auto; }
+.sb-race .sb-you { margin-left: 0; }
+.sb-laps { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); }
+.sb-laps input { width: 52px; height: 28px; text-align: center; }
+.sb-divider { width: 1px; height: 20px; background: var(--border); }

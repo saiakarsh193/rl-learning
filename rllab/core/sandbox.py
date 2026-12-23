@@ -36,6 +36,7 @@ class Sandbox:
         self.world_cls = WORLDS[first["world"]]
         # Every model is trained on the world as its scenario declares it, so they all see the same inputs.
         self.world_config = resolve_params(self.world_cls.params, first.get("world_config"))
+        self.world_config["race_laps"] = 2  # every sandbox race: 2 laps unless picked otherwise
         self.world = self.world_cls(self.world_config, seed=0)
         self.lock = threading.RLock()
         self.entrants: list[dict] = []  # {run, policy, label, viz} or {run: "you"}
@@ -81,7 +82,7 @@ class Sandbox:
             if live is not None or (folder / "checkpoint.npz").exists():
                 rnd = meta.get("counters", {}).get("round", 0)
                 best = meta.get("counters", {}).get("best_score")
-                policies.append({"policy": LATEST, "label": f"now ({noun} {rnd})", "round": rnd, "best": best})
+                policies.append({"policy": LATEST, "label": f"latest ({noun} {rnd})", "round": rnd, "best": best})
             for snap in reversed(meta.get("snapshots", [])):
                 policies.append({"policy": snap["round"], "label": f"{noun} {snap['round']}", "round": snap["round"],
                                  "best": snap.get("best")})
@@ -125,8 +126,15 @@ class Sandbox:
 
     # ------------------------------------------------------------ the race
     def setup(self, map_name: str | None = None, entrants: list[dict] | None = None,
-              human: bool | None = None) -> None:
-        """Line up a race (paused on the grid). Leave a part out to keep it."""
+              human: bool | None = None, laps: int | None = None) -> None:
+        """Line up a race (paused on the grid). Leave a part out to keep it. laps: how many
+        laps every car drives, for worlds that count laps."""
+        if laps is not None:
+            if not 1 <= laps <= 20:
+                raise ValueError("laps must be between 1 and 20")
+            with self.lock:
+                self.world_config["race_laps"] = laps
+                self.world.config["race_laps"] = laps
         if map_name is not None and hasattr(self.world, "track"):  # any seed builds a track
             self.world.track(map_name)  # fail early on a bad name or shape, before touching the race
         with self.lock:
@@ -141,7 +149,7 @@ class Sandbox:
                     learner, meta, own = self._load(e["run"], policy)
                     owns.append(own)
                     cls = LEARNERS[meta["learner"]["key"]]
-                    when = "now" if policy == LATEST else f"{cls.round_noun} {policy}"
+                    when = "latest" if policy == LATEST else f"{cls.round_noun} {policy}"
                     model_name = meta["model_name"]
                     lineup.append({"run": e["run"], "policy": policy, "name": meta["name"], "model_name": model_name,
                                    "label": f"{model_name} · {meta['name']} · {when}", "viz": cls.viz,
@@ -317,6 +325,7 @@ class Sandbox:
                 brain = {"kind": self.entrants[f]["viz"], **learner.inspect(0, obs, False)}
             return jsonable({
                 "id": self.id, "running": self.running, "speed": self.speed, "map": self.map,
+                "race_laps": self.world_config.get("race_laps"),
                 "t": self.t, "seconds": self.t * self.world.time_per_tick, "n": self.n,
                 "alive": int((~self.done).sum()) if self.entrants else 0,
                 "scores": self.scores, "done": self.done, "focus": f, "auto_focus": self.auto_focus,

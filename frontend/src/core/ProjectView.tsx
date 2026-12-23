@@ -637,7 +637,7 @@ function TestMode({ view, ctl, onError }: { view: Watched; ctl: Ctl; onError: (m
                   {lastFocus.success ? `finished in ${fmtTime(lastFocus.time, unit)}` : "didn't finish"}
                 </span>
               )}
-              <span className="hint-chip">now = after {roundNoun} {snap.round}</span>
+              <span className="hint-chip">latest = after {roundNoun} {snap.round}</span>
           </Stage>
           <Evaluation info={info} evals={evals} latest={latest} round={snap.round} busy={busy}
             onEvaluate={evaluate} onPick={pick} current={map} />
@@ -675,7 +675,7 @@ function Lineup({ saved, current, roundNoun, every, onStart }: {
   const full = pool.length >= MAX_LINEUP;
   const add = (p: Policy) => !full && setPool(sortPolicies([...pool, p]));
   const remove = (p: Policy) => setPool(pool.filter((x) => x !== p));
-  const label = (p: Policy) => (p === "latest" ? "now" : `${roundNoun} ${p}`);
+  const label = (p: Policy) => (p === "latest" ? "latest" : `${roundNoun} ${p}`);
   const spread = () => {
     const k = Math.min(4, saved.length);
     const idx = [...Array(k).keys()].map((j) => Math.round((j * (saved.length - 1)) / Math.max(1, k - 1)));
@@ -687,7 +687,7 @@ function Lineup({ saved, current, roundNoun, every, onStart }: {
       <span className="lineup-title" title={`A copy is saved every ${every || "N"} ${roundNoun}s (Settings)`}>Race lineup</span>
       <div className="lineup-pool">
         {pool.map((p) => (
-          <span key={String(p)} className={`lineup-chip ${p === "latest" ? "now" : ""}`}>
+          <span key={String(p)} className={`lineup-chip ${p === "latest" ? "latest" : ""}`}>
             {best && p === best.round && <span className="star" title="Best saved so far">★</span>}
             {label(p)}
             <button title={`Take ${label(p)} out`} onClick={() => remove(p)}><Icon name="cross" size={11} /></button>
@@ -757,7 +757,7 @@ function GenerationPicker({ saved, pool, best, roundNoun, full, onToggle }: {
             <span>{full ? "lineup full (8)" : "score that round"}</span>
           </header>
           <div className="gp-list">
-            {row("latest", "now", "today", null)}
+            {row("latest", "latest", "today", null)}
             {saved.length === 0 && <p className="muted small gp-empty">None saved yet. They're kept while it trains.</p>}
             {[...saved].reverse().map((s) => row(s.round, `${roundNoun} ${s.round}`, fmt(s.best, 2), s.best))}
           </div>

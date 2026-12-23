@@ -22,7 +22,7 @@ export type WorldViewProps = {
   autoFocus?: boolean;
   onSelect?: (i: number) => void;
   size: "main" | "thumb";
-  labels?: string[]; // Test mode: which saved policy drives each agent ("generation 10", "now")
+  labels?: string[]; // Test mode: which saved policy drives each agent ("generation 10", "latest")
   maxHeight?: number; // how tall the main view may get (larger when full screen)
   show?: Record<string, boolean>; // display toggles (WORLD_OPTIONS), off when false
 };

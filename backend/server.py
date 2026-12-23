@@ -291,6 +291,7 @@ class SandboxSetup(BaseModel):
     map: str | None = None
     entrants: list[dict[str, Any]] | None = None  # [{run, policy: "latest" | round}]
     human: bool | None = None
+    laps: int | None = None  # how many laps every car drives (1-20)
 
 
 class SandboxControl(BaseModel):
@@ -308,7 +309,7 @@ def sandbox_info(scenario: str):
 async def sandbox_setup(scenario: str, body: SandboxSetup):
     sb = _sandbox(scenario)
     try:
-        await asyncio.to_thread(sb.setup, body.map, body.entrants, body.human)
+        await asyncio.to_thread(sb.setup, body.map, body.entrants, body.human, body.laps)
     except ValueError as e:
         raise HTTPException(400, str(e)) from None
     return sb.info()

@@ -28,7 +28,7 @@ export function SandboxView({ scenario, onError, onChapter }: Props) {
 
   const ctl = (action: string, extra: object = {}) =>
     api.sandboxControl(scenario, { action, ...extra }).catch((e) => onError(e.message));
-  const setup = (body: { map?: string; entrants?: Entrant[]; human?: boolean }) => {
+  const setup = (body: { map?: string; entrants?: Entrant[]; human?: boolean; laps?: number }) => {
     setBusy(true);
     api.sandboxSetup(scenario, body).catch((e) => onError(e.message)).finally(() => setBusy(false));
   };
@@ -72,8 +72,21 @@ export function SandboxView({ scenario, onError, onChapter }: Props) {
               <Icon name="trash" size={12} /> Clear lineup
             </button>
           )}
+          <div className="sb-race">
+          <label className="sb-laps" title="How many laps every car drives (1–20)">
+            <span>Laps</span>
+            <input type="number" min={1} max={20} key={snap.race_laps ?? 2} defaultValue={snap.race_laps ?? 2} disabled={busy}
+              onKeyDown={(e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); }}
+              onBlur={(e) => {
+                const n = Math.round(Number(e.target.value));
+                if (n >= 1 && n <= 20 && n !== (snap.race_laps ?? 2)) setup({ laps: n });
+                else e.target.value = String(snap.race_laps ?? 2);
+              }} />
+          </label>
+          <span className="sb-divider" />
           <div className="sb-you">
             <Toggle checked={human} onChange={(v) => setup({ human: v })} label="Drive a car yourself" />
+          </div>
           </div>
         </div>
       </div>
@@ -317,23 +330,23 @@ function ModelPicker({ options, lineup, full, onAdd }: {
         <div className="gp-panel sb-panel" role="menu">
           {options.length === 0 && <p className="muted small gp-empty">No runs yet: start one from the sidebar.</p>}
           {options.map((o) => {
-            const now = o.policies.find((p) => p.policy === "latest");
+            const latest = o.policies.find((p) => p.policy === "latest");
             const inLineup = lineup.filter((e) => e.run === o.run).length;
             const isOpen = expanded.has(o.run);
             return (
               <div key={o.run} className={`sb-model ${isOpen ? "open" : ""}`}>
-                {/* The run's row: click to see every saved generation; "now" adds its latest at once */}
+                {/* The run's row: click to see every saved generation; "latest" adds its latest at once */}
                 <header className="sb-run" onClick={() => toggle(o.run)} title={isOpen ? "Hide its saved generations" : "Show its saved generations"}>
                   <span className="sb-caret"><Icon name="chevron" size={12} /></span>
                   <b>{o.name}</b><span className="model-chip"><i />{o.model_name}</span>
                   {o.outdated.length > 0 && <span className="old-chip" title={o.outdated.join(", ")}>older code</span>}
                   {inLineup > 0 && <b className="sb-n" title="Cars of this run in the lineup">{inLineup}</b>}
                   <span className="sb-spacer" />
-                  {now ? (
+                  {latest ? (
                     <button className="btn secondary small sb-now" disabled={full}
-                      title={`Add ${o.name} as it is now (${now.label}), best ${now.best !== null ? fmt(now.best, 2) : "–"}`}
-                      onClick={(ev) => { ev.stopPropagation(); onAdd({ run: o.run, policy: now.policy }); }}>
-                      <Icon name="plus" size={11} /> now
+                      title={`Add ${o.name}'s latest policy (${latest.label}), best ${latest.best !== null ? fmt(latest.best, 2) : "–"}`}
+                      onClick={(ev) => { ev.stopPropagation(); onAdd({ run: o.run, policy: latest.policy }); }}>
+                      <Icon name="plus" size={11} /> latest
                     </button>
                   ) : <span className="muted small">not trained</span>}
                 </header>

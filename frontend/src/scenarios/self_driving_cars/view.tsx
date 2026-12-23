@@ -22,7 +22,7 @@ const TEAMS = ["#d0453f", "#1f9d74", "#e07b2e", "#8a6ee0", "#2fa3bf", "#c9cdd3",
  *  the policy being trained now (always listed last) wears the elite gold. */
 function livery(i: number, tags?: Record<string, (boolean | number)[]>, labels?: string[]): string {
   if (labels?.[i] === "You") return HUMAN;
-  if (labels) return i === labels.length - 1 && labels[i].startsWith("now") ? ELITE : TEAMS[i % TEAMS.length];
+  if (labels) return i === labels.length - 1 && labels[i].startsWith("latest") ? ELITE : TEAMS[i % TEAMS.length];
   return tags?.elite?.[i] ? ELITE : TEAMS[i % TEAMS.length];
 }
 /** A trail as a smooth curve: through the midpoints of its segments, bending at each point,
@@ -38,7 +38,7 @@ function tracePath(ctx: CanvasRenderingContext2D, path: number[][], sx: (x: numb
   ctx.lineTo(sx(last[0]), sy(last[1]));
 }
 
-const shortLabel = (l: string) => l.replace(/^now \(.*\)$/, "now").replace("Neuroevolution", "Evo")
+const shortLabel = (l: string) => l.replace(/^latest \(.*\)$/, "latest").replace("Neuroevolution", "Evo")
   .replace(/generation /, "gen ").replace(/episode /, "ep ").replace(/round /, "r");
 
 const C = {
