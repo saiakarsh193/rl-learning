@@ -4,11 +4,13 @@ import type { DriverView, ViewOption, WorldView } from "../core/views";
 import { MazeView } from "./maze/view";
 import { WalkerView } from "./muscle_walkers/view";
 import { ChaseView, TrackView } from "./self_driving_cars/view";
+import { TagView } from "./tag/view";
 
 export const WORLD_VIEWS: Record<string, WorldView> = {
   maze: MazeView,
   track: TrackView,
   walker: WalkerView,
+  tag: TagView,
 };
 
 // The sandbox's driver's view, for worlds you can drive in yourself.
@@ -21,4 +23,5 @@ export const DRIVER_VIEWS: Record<string, DriverView> = {
 export const WORLD_OPTIONS: Record<string, ViewOption[]> = {
   track: [{ key: "sensors", label: "sensor lines" }],
   walker: [{ key: "muscles", label: "muscles" }, { key: "gait", label: "gait chart" }],
+  tag: [{ key: "senses", label: "what the selected player senses" }, { key: "trails", label: "trails" }],
 };

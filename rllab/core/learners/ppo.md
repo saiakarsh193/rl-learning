@@ -151,6 +151,7 @@ every stage change. Watch the spread's trend line in the brain panel jump at tho
 
 - [Self-driving cars](../../scenarios/self_driving_cars/chapter.md): 50 cars share one network and learn as they drive.
 - [Muscle walkers](../../scenarios/muscle_walkers/chapter.md): a human and a dog learn to walk, muscle by muscle.
+- [Self-play](self_play.md): two PPOs, one per side of a game, as in [Tag](../../scenarios/tag/chapter.md).
 
 ## What the brain panel shows
 

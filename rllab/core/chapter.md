@@ -11,11 +11,12 @@ whichever agent you click.
 
 ## Projects and models
 
-The lab is organised into **projects** (scenarios): a maze, self-driving cars and
-muscle walkers. A project is one task in one world. Under it, in the
+The lab is organised into **projects** (scenarios): a maze, self-driving cars,
+muscle walkers and tag. A project is one task in one world. Under it, in the
 left column, are its **models**: different learners attacking the same task, each with its
 own training run, settings, history and saved snapshots. Self-driving cars has two,
-Neuroevolution and PPO; the maze has one, Q-learning; muscle walkers has three.
+Neuroevolution and PPO; the maze has one, Q-learning; muscle walkers has three; tag has
+one, which is two networks playing each other.
 
 A project can also have a **Sandbox**, listed after its models: pick saved policies from
 any of its models, put them on one track, and race them against each other, and against
@@ -28,10 +29,11 @@ There are two kinds, linked both ways:
 - **Project chapters** explain one scenario: what the agents see and do, how they're
   scored, what each model does with that, and what the results show.
   [Maze](../scenarios/maze/chapter.md), [Self-driving cars](../scenarios/self_driving_cars/chapter.md),
-  [Muscle walkers](../scenarios/muscle_walkers/chapter.md).
+  [Muscle walkers](../scenarios/muscle_walkers/chapter.md), [Tag](../scenarios/tag/chapter.md).
 - **Model chapters** explain one technique on its own, with worked examples, wherever
   it's used. [Q-learning](learners/q_learning.md) first (the basics of RL), then
-  [Neuroevolution](learners/neuroevolution.md) and [PPO](learners/ppo.md).
+  [Neuroevolution](learners/neuroevolution.md), [PPO](learners/ppo.md), and
+  [Self-play](learners/self_play.md), which is PPO on both sides of a game.
 
 Read a project chapter for the story, and follow its links into a model chapter for how
 the technique really works. This chapter is the common ground they all stand on.
@@ -83,6 +85,10 @@ exploration and learning off. This shows what it has *actually* learned.
 | **Maps** | *Training maps* it has practised on, and *unseen maps* it has never seen. |
 | **Race lineup** | *latest* is the policy as it is today. Add saved earlier generations from the dropdown (★ marks the best so far), then *Start race*: one agent each, so you can watch generation 1, 50 and the latest race side by side. |
 | **Evaluate** | Runs one policy (the selected agent's) once on every map and shows where it succeeds, how fast, and the path it took. |
+
+**Games are tested differently.** In [tag](../scenarios/tag/chapter.md) there's no finish to reach, only an opponent. So
+Test picks a saved version for each side, lets you play one of them with the arrow keys, and can play every version
+against every other.
 
 **Settings** (the drawer on the right) hold the knobs, the stop conditions, how often to
 save a generation, and *Reset*. Knobs marked *applies on reset* change the shape of
@@ -155,6 +161,8 @@ runs through every scenario:
   their training tracks prepared them.
 - The [walkers](../scenarios/muscle_walkers/chapter.md) learn from *how their own body feels*: joint angles, balance, feet on
   the ground. None of that depends on where they are, so it works on ground they've never walked on.
+- The [tag players](../scenarios/tag/chapter.md) learn from *where the others are, seen from where they stand*. That carries over
+  to new arenas, but there's a second kind of unseen: an opponent that plays differently from any they've met.
 
 ## Optimisations
 
@@ -227,17 +235,18 @@ rllab/                        the RL package
                               evaluation, snapshots, saving
     sandbox.py                racing saved models of one scenario, and a person
     learners/                 learners any scenario can use, each with its chapter:
-                              classic.py (random, Q-learning), evolution.py, ppo.py,
-                              q_learning.md, neuroevolution.md, ppo.md
+                              classic.py (random, Q-learning), evolution.py, ppo.py, self_play.py,
+                              q_learning.md, neuroevolution.md, ppo.md, self_play.md
     chapter.md                this chapter
   scenarios/
     maze/                     __init__.py (SCENARIO: its models), world.py, chapter.md
     self_driving_cars/        __init__.py, world.py, chapter.md
     muscle_walkers/           __init__.py, world.py, chapter.md
+    tag/                      __init__.py, world.py, chapter.md
 backend/server.py             FastAPI: REST for actions, a WebSocket for live frames
 frontend/src/
   core/                       app shell, model page, compare and sandbox pages, charts, controls,
-                              chapters, learners/ (brain panels: qtable, network + PPO)
+                              chapters, learners/ (brain panels: qtable, network + PPO, selfplay)
   scenarios/<name>/view.tsx   how each scenario's world is drawn
 data/<scenario>/<model>/<run>/  each run's data (see below)
 ```

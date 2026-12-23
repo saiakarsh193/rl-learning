@@ -11,6 +11,7 @@ import { DRIVER_VIEWS, WORLD_OPTIONS, WORLD_VIEWS } from "../scenarios";
 import type { ProjectInfo, Snapshot } from "./api";
 import { NetworkBrain, PPOBrain } from "./learners/network";
 import { TabularBrain } from "./learners/qtable";
+import { SelfPlayBrain } from "./learners/selfplay";
 
 export type WorldViewProps = {
   info: ProjectInfo;
@@ -24,6 +25,7 @@ export type WorldViewProps = {
   size: "main" | "thumb";
   labels?: string[]; // Test mode: which saved policy drives each agent ("generation 10", "latest")
   maxHeight?: number; // how tall the main view may get (larger when full screen)
+  human?: number | null; // Test mode of a game: the side a person plays for
   show?: Record<string, boolean>; // display toggles (WORLD_OPTIONS), off when false
 };
 export type ViewOption = { key: string; label: string };
@@ -40,6 +42,7 @@ const BRAIN_VIEWS: Record<string, (p: BrainProps) => JSX.Element> = {
   tabular_q: TabularBrain,
   network: NetworkBrain,
   "actor-critic": PPOBrain,
+  "self-play": SelfPlayBrain,
 };
 
 function RawView({ state }: WorldViewProps) {

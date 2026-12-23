@@ -131,6 +131,30 @@ def run_policy(learner, world, map_name: str) -> tuple[bool, float, int]:
     return bool(world.success()[0]), score, t
 
 
+def play_versions(world, versions: list, reps: int) -> np.ndarray:
+    """Every version of the first side against every version of the second, on the world's
+    unseen maps, `reps` games on each, all at once and without exploration. The average
+    outcome, [first side's version, second side's version]."""
+    V, maps = len(versions), world.maps()["test"] * reps
+    M = len(maps)
+    side = np.asarray(world.player_sides())
+    P = len(side)
+    obs = world.reset_many(P, maps * (V * V))
+    game = np.arange(V * V * M)
+    version = np.stack([game // (V * M), game // M % V], 1)[:, side].ravel()  # who plays each row
+    side = np.tile(side, len(game))
+    rows = [(k, v, np.flatnonzero((side == k) & (version == i))) for k in range(2) for i, v in enumerate(versions)]
+    for _ in range(MAX_RUN_TICKS):
+        actions = np.zeros((len(side), world.action_space.shape[0]))
+        for k, v, r in rows:
+            actions[r] = v.act_side(k, obs[r])
+        step = world.step(actions)
+        obs = step.obs
+        if step.done.all():
+            break
+    return world.outcome().reshape(V, V, M).mean(2)
+
+
 class Project:
     def __init__(self, folder: Path, meta: dict, state: dict | None = None,
                  records: list[dict] | None = None, evals: list[dict] | None = None):
@@ -167,6 +191,9 @@ class Project:
         self.snapshots: list[dict] = meta.get("snapshots", [])  # [{round, best, file}]
         self._snap_cache: dict[int, Any] = {}
         self.run_policies: list = [LATEST]
+        self.game = bool(self.world_cls.sides)  # a game between sides: run_policies = one version per side
+        self.human: int | None = None  # a game being tested: the side a person plays for
+        self._keys = (0.0, 0.0)
         self._run_learners: list = []
         self.seed: int | None = meta.get("seed")
         self.speed = float(meta.get("speed", 1.0))
@@ -228,7 +255,7 @@ class Project:
         self.finished, self.stop_reason, self._stop_kind = False, None, None
         self.focus, self.auto_focus, self._focus_t = 0, True, 0
         self.watch_map = 0  # with batched maps: which of the round's maps is on screen
-        self.mode, self.run_map = "train", None
+        self.mode, self.run_map, self.human = "train", None, None
         self.generation += 1
         self._start_round()
 
@@ -243,7 +270,7 @@ class Project:
         self._last_tick_at = self._tick_t0 = None
         if self.mode == "run" and self.run_map:
             self._run_learners = [self._policy(p) for p in self.run_policies]
-            self.legs, n = [self.run_map], len(self.run_policies)
+            self.legs, n = [self.run_map], self.learner.population if self.game else len(self.run_policies)
         else:
             before = list(self.world.maps()["train"])
             self.world.set_round(self.round)
@@ -317,6 +344,9 @@ class Project:
             left = [k for k in range(len(self.legs)) if not self.done[k * self.group:(k + 1) * self.group].all()]
             self._set_watch(next((k for k in left if k > self.watch_map), left[0]))
         g = self._watched()
+        if self.human is not None and self.auto_focus:  # follow the person
+            self.focus = self._human_player()
+            return self.focus
         if self.auto_focus and (self.done[self.focus] or self.t - self._focus_t >= self.world.realtime_hz):
             alive = ~self.done[g]
             cand = np.where(alive, self.scores[g], -np.inf) if alive.any() else self.scores[g]
@@ -348,6 +378,14 @@ class Project:
         t0 = time.perf_counter()
         if train:
             actions, act_info = self.learner.act(self.obs, train, focus)
+        elif self.game:  # one version plays each side, and maybe a person one of the players
+            side = np.asarray(self.world.player_sides())
+            actions, act_info = np.zeros((self.n, self.world.action_space.shape[0])), {}
+            for k, lr in enumerate(self._run_learners):
+                actions[side == k] = lr.act_side(k, self.obs[side == k])
+            if self.human is not None:
+                i = self._human_player()
+                actions[i] = self.world.key_action(i, *self._keys)
         else:  # run mode: agent i is driven by policy i (now, or a saved snapshot)
             outs = [lr.act(self.obs[i:i + 1], False, 0) for i, lr in enumerate(self._run_learners)]
             actions = np.concatenate([np.asarray(a) for a, _ in outs])
@@ -418,8 +456,23 @@ class Project:
         else:
             self._end_round()
 
+    def _human_player(self) -> int:
+        """The person is the first player of their side."""
+        return int(np.flatnonzero(np.asarray(self.world.player_sides()) == self.human)[0])
+
+    def set_keys(self, x: float, y: float) -> None:
+        self._keys = (float(np.clip(x, -1, 1)), float(np.clip(y, -1, 1)))
+
     def _end_round(self) -> None:
         success = self.round_success
+        if self.mode == "run" and self.game:
+            self.last_run = {"map": self.world.map, "outcome": float(self.world.outcome()[0]),
+                             "time": self.t * self.world.time_per_tick,
+                             "versions": [self._label(p) for p in self.run_policies], "human": self.human}
+            if self.human is not None:
+                self.running = False  # the next game waits until they're ready
+            self._start_round()
+            return
         if self.mode == "run":
             tpt = self.world.time_per_tick
             self.last_run = {"map": self.world.map, "results": [
@@ -440,7 +493,9 @@ class Project:
                   "times": self.leg_times, "total_steps": self.total_steps, "stats": stats,
                   "parts": {k: float(v.mean()) for k, v in self.parts.items()}}
         self.round += 1
-        if record["best"] > self.best_score + 1e-9:
+        if self.game:  # no best player: a round is the average outcome of its games
+            record["best"] = record["mean"] = float(self.world.outcome().mean())
+        elif record["best"] > self.best_score + 1e-9:
             self.best_score, self.best_round = record["best"], self.round
         for name, fastest in self.leg_times.items():
             old = self.best_times.get(name)
@@ -467,7 +522,7 @@ class Project:
             self._finish("solved", f"its best policy completes all {self.check['of']} training map(s)")
         elif self.stop["max_rounds"] and self.round >= self.stop["max_rounds"]:
             self._finish("max_rounds", f"reached the limit of {self.stop['max_rounds']} rounds")
-        elif self.stop["patience"] and self.round - self.best_round >= self.stop["patience"]:
+        elif self.stop["patience"] and not self.game and self.round - self.best_round >= self.stop["patience"]:
             self._finish("patience", f"no new best score in {self.stop['patience']} rounds")
         self._start_round()
 
@@ -547,7 +602,7 @@ class Project:
                 next_time = time.perf_counter()
                 continue
 
-            if self.speed <= 0:
+            if self.speed <= 0 and self.human is None:
                 # Unlimited: a ~10 ms batch under the lock, then let the server
                 # and other projects have a turn.
                 with self.lock:
@@ -563,7 +618,7 @@ class Project:
                 self._wake.wait(min(next_time - now, 0.1))
                 self._wake.clear()
                 continue
-            rate = self.speed * self.world.realtime_hz
+            rate = (1.0 if self.human is not None else self.speed) * self.world.realtime_hz  # a person plays in real time
             interval = 1.0 / rate
             # Ticks due now, capped at ~50 ms worth so we never stall.
             due = min(int((now - next_time) / interval) + 1, max(1, int(rate * 0.05)))
@@ -606,10 +661,11 @@ class Project:
         self._wake.set()
 
     def set_mode(self, mode: str, map_name: str | None = None, policies: list | None = None,
-                 play: bool = False) -> None:
+                 play: bool = False, human: int | None = None) -> None:
         """train: the population learning. run: test the best policy alone on
         one map, learning nothing. Switching either way pauses, so nothing runs
-        until asked to; play=True starts a test map at once (a "Start race")."""
+        until asked to; play=True starts a test map at once (a "Start race").
+        In a game, policies is one version per side, and human the side a person plays for."""
         with self.lock:
             if mode == "run":
                 maps = self.world.all_maps()
@@ -622,10 +678,16 @@ class Project:
                         raise ValueError("no such snapshot")
                     # oldest first, "now" last: the order they're listed and coloured in
                     self.run_policies = sorted(set(chosen), key=lambda p: (p == LATEST, 0 if p == LATEST else p))
+                    if self.game:
+                        self.run_policies = (chosen * 2)[:2]  # one version per side, in the sides' order
+                if self.game and len(self.run_policies) < 2:
+                    self.run_policies = [LATEST, LATEST]
+                self.human = human if self.game and human in (0, 1) else None
+                self._keys = (0.0, 0.0)
                 self.mode, self.run_map = "run", map_name
                 self.running = play
             else:
-                self.mode, self.run_map = "train", None
+                self.mode, self.run_map, self.human = "train", None, None
                 self.running = False
             self.last_run = None
             self._start_round()
@@ -711,6 +773,8 @@ class Project:
 
         A frozen copy, so training keeps going meanwhile.
         """
+        if self.game:
+            return self._evaluate_game()
         with self.lock:
             if policy in (None, LATEST):
                 policy = LATEST
@@ -750,6 +814,26 @@ class Project:
             "train_time": total_time("train"), "test_time": total_time("test"),
             "results": results,
         })
+        with self.lock:
+            result["id"] = len(self.evals) + 1
+            self.evals.append(result)
+        self.save()
+        return result
+
+    def _evaluate_game(self, most: int = 5, reps: int = 3) -> dict:
+        """There's no score to reach in a game, so versions are measured against each other:
+        a few saved rounds and the latest, each side of one against each side of the others."""
+        with self.lock:
+            saved = [s["round"] for s in self.snapshots if s["round"] < self.round]
+            pick = sorted({saved[round(i)] for i in np.linspace(0, len(saved) - 1, min(most - 1, len(saved)))}) if saved else []
+            versions = [self._policy(r) for r in pick] + [copy.deepcopy(self.learner)]
+            at_round, at_steps, config = self.round, self.total_steps, dict(self.world.config)
+        t0 = time.perf_counter()
+        world = self.world_cls(config, EVAL_SEED)
+        table = play_versions(world, versions, reps)
+        result = jsonable({"time": time.time(), "at_round": at_round, "at_steps": at_steps, "policy": LATEST,
+                           "seconds": time.perf_counter() - t0, "versions": pick + [at_round], "table": table,
+                           "games": len(world.maps()["test"]) * reps, "train_success": None, "test_success": None})
         with self.lock:
             result["id"] = len(self.evals) + 1
             self.evals.append(result)
@@ -873,14 +957,16 @@ class Project:
                 "n": g.stop - g.start, "alive": int((~self.done[g]).sum()), "scores": self.scores[g], "done": self.done[g],
                 "alive_all": int((~self.done).sum()), "n_all": self.n,
                 "focus": lf, "auto_focus": self.auto_focus,
-                "focus_label": self.learner.describe_agent(f % self.group) if train else self._label(self.run_policies[f]),
+                "focus_label": self.learner.describe_agent(f % self.group) if train or self.game else self._label(self.run_policies[f]),
                 "tags": self.learner.tags() if train else {},
                 "run_policies": self.run_policies, "run_labels": [self._label(p) for p in self.run_policies],
                 "snapshots": self.snapshots,
                 "world": self.world.render_state(lf),
                 "brain": {"kind": self.learner_cls.viz,
-                          **(self.learner if train else self._run_learners[f]).inspect(f if train else 0, self.obs[f], train),
+                          **(self.learner if train else self._run_learners[int(self.world.player_sides()[f])] if self.game
+                             else self._run_learners[f]).inspect(f if train or self.game else 0, self.obs[f], train),
                           **self.last},
+                "human": self.human,
                 "stats": self.learner.stats(),
                 "best_score": self.best_score if np.isfinite(self.best_score) else None,
                 "best_round": self.best_round, "check": self.check,

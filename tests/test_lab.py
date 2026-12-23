@@ -328,17 +328,17 @@ def test_api_and_stream(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "store", ProjectStore(tmp_path))
     c = TestClient(server.app)
     cat = c.get("/api/catalog").json()
-    assert {w["key"] for w in cat["worlds"]} == {"maze", "track", "walker"}
-    assert next(l for l in cat["learners"] if l["key"] == "neuroevolution")["worlds"] == ["track", "walker"]
-    assert [sc["key"] for sc in cat["scenarios"]] == ["maze", "self-driving-cars", "muscle-walkers"] and cat["run_params"]
+    assert {w["key"] for w in cat["worlds"]} == {"maze", "track", "walker", "tag"}
+    assert set(next(l for l in cat["learners"] if l["key"] == "neuroevolution")["worlds"]) == {"track", "walker"}
+    assert [sc["key"] for sc in cat["scenarios"]] == ["maze", "self-driving-cars", "muscle-walkers", "tag"] and cat["run_params"]
     assert c.post("/api/runs", json={"scenario": "self-driving-cars", "model": "nope"}).status_code == 404
 
     pid = c.post("/api/runs", json={"scenario": "self-driving-cars", "model": "neuroevolution"}).json()["id"]
     assert pid == "self-driving-cars.neuroevolution.run-1"
     info = c.post(f"/api/projects/{pid}/open").json()
     assert info["scenario"] == "self-driving-cars" and info["run"]["snapshot_every"] == 10
-    assert info["maps"]["test"] == [f"circuit {i}" for i in range(1, 6)]
-    assert info["obs_labels"] == ["R 90°", "R 45°", "0°", "L 45°", "L 90°", "speed", "slide", "steer", "throttle", "brake"]
+    assert [m.split(" · ")[0] for m in info["maps"]["test"]] == [f"circuit {i}" for i in range(1, 6)]
+    assert len(info["obs_labels"]) == 21 and info["obs_labels"][-5:] == ["speed", "slide", "steer", "throttle", "brake"]
     assert info["action_labels"] == ["steer", "throttle", "brake"]
     assert c.post(f"/api/projects/{pid}/control", json={"action": "step", "n": 5}).status_code == 200
     assert c.post(f"/api/projects/{pid}/control", json={"action": "mode", "mode": "run", "map": "nope"}).status_code == 400
@@ -368,13 +368,27 @@ def test_api_and_stream(tmp_path, monkeypatch):
 
     chapters = c.get("/api/chapters").json()
     kinds = {k: [ch["slug"] for ch in chapters if ch["kind"] == k] for k in ("overview", "scenario", "model")}
-    assert kinds == {"overview": ["lab"], "scenario": ["maze", "self-driving-cars", "muscle-walkers"],
-                     "model": ["q-learning", "neuroevolution", "ppo"]}
+    assert kinds == {"overview": ["lab"], "scenario": ["maze", "self-driving-cars", "muscle-walkers", "tag"],
+                     "model": ["q-learning", "neuroevolution", "ppo", "self-play"]}
     ppo = c.get("/api/chapters/ppo").json()  # a model chapter links the models that use it
-    assert [p["id"] for p in ppo["projects"]] == ["self-driving-cars.ppo"] and "clip" in ppo["body"]
+    assert {p["id"] for p in ppo["projects"]} == {"self-driving-cars.ppo", "muscle-walkers.ppo", "muscle-walkers.ppo-dog"} and "clip" in ppo["body"]
     racing = c.get("/api/chapters/self-driving-cars").json()
     assert racing["projects"][0]["id"] == "self-driving-cars.neuroevolution" and "neural network" in racing["body"]
     assert c.get("/api/chapters/nope").status_code == 404
+    assert c.get("/api/chapters/tag/images/senses.svg").status_code == 200
+    assert c.get("/api/chapters/self-play/images/self-play-games.svg").status_code == 200
+
+    # A game: you can watch it, take a side, and send it your arrow keys
+    pid = c.post("/api/runs", json={"scenario": "tag", "model": "self-play"}).json()["id"]
+    assert c.post(f"/api/projects/{pid}/control", json={"action": "mode", "mode": "run", "map": "arena 21",
+                                                        "policies": ["latest", "latest"], "human": 0}).status_code == 200
+    with c.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "watch", "id": pid})
+        ws.send_json({"type": "drive", "steer": -1, "throttle": 0, "brake": 0})
+        for _ in range(8):
+            w = ws.receive_json()["watched"] or {}
+        assert w["snap"]["human"] == 0 and w["snap"]["brain"]["kind"] == "self-play" and w["snap"]["best_score"] is None
+        assert server.store.open[pid]._keys == (1.0, 0.0)
 
 
 # ================================================================ PPO
@@ -546,7 +560,7 @@ def test_sandbox_api_and_keyboard_over_the_stream(tmp_path, monkeypatch):
 
 def test_training_plan_stages():
     """Three stages in a fixed order; rounds, tracks and laps per stage are settings; 0 rounds skips one."""
-    w, _ = make("track", "random", {"stage2_rounds": 0, "stage2_tracks": 4, "stage3_tracks": 2, "stage3_laps": 3})
+    w, _ = make("track", "random", {"stage2_rounds": 0, "stage2_tracks": 4, "stage3_tracks": 2, "stage3_laps": 3, "stage3_clockwise": 1})
     w.set_round(0)  # every second track runs clockwise
     assert w.stage == 0 and w.maps()["train"] == ["loop 1", "loop 2 · clockwise", "loop 3"] and w.more_maps_coming
     w.set_round(10)  # stage 2 skipped: straight to the big circuits, numbered after stage 2's
@@ -605,3 +619,87 @@ def test_walker_grounds_run_independently():
     while not w.done[0]:
         w.step(np.full((1, m), -1.0))
     assert w.out[0] == "fell" and not w.success()[0]
+
+
+# ---------------------------------------------------------------- tag and self-play
+def _tag(**config):
+    return WORLDS["tag"](resolve_params(WORLDS["tag"].params, config), 0)
+
+
+def test_tag_is_played_by_its_rules():
+    """Nobody ends up inside anything, touching is catching, and the points add up."""
+    w = _tag()
+    obs = w.reset_many(w.P, w.maps()["train"])
+    assert obs.shape[1] == len(w.obs_labels) == sum(n for _, n in w.obs_groups)
+    rng, total, done = np.random.default_rng(0), np.zeros(len(obs)), np.zeros(len(obs), bool)
+    side = np.tile(w.player_sides(), w.G)
+    while not done.all():
+        st = w.step(rng.uniform(-0.3, 1, (len(obs), 2)))
+        assert np.isfinite(st.obs).all() and np.abs(st.obs).max() <= 1.5 and not st.reward[done].any()
+        total, done = total + st.reward, st.done
+        for x, y, r in [(*p[:2], p[2]) for p in w.pillars[0]]:
+            assert np.hypot(w.pos[0, :, 0] - x, w.pos[0, :, 1] - y).min() > r
+    assert np.isclose(total[side == 0].sum(), w.caught.sum())  # one point per catch, however it's shared
+    assert (total[side == 1] <= 1 + 1e-9).all() and np.allclose(w.outcome(), w.caught[:, w.C:].mean(1))
+
+    w.reset(w.P, "arena 1")
+    w.pos[0, w.C] = w.pos[0, 0]  # a runner right on top of a chaser
+    st = w.step(np.zeros((w.P, 2)))
+    assert st.info["events"][w.C] == "caught" and st.terminated[w.C] and w.tags[0, 0] == 1
+
+
+def test_self_play_copies_dont_learn():
+    """In a game against the past, only the side facing the old copy collects experience."""
+    w = _tag(chasers=1, runners=2, train_arenas=4)
+    L = LEARNERS["self_play"]
+    lr = L(w, resolve_params(L.params, {"past_share": 1.0, "rollout": 1000}), 0)
+
+    def play(ticks):
+        obs, done = w.reset_many(w.P, w.maps()["train"]), np.zeros(4 * w.P, bool)
+        for _ in range(ticks):
+            a, _ = lr.act(obs, True, 0)
+            st = w.step(a)
+            lr.observe(obs, a, st, ~done, 0)
+            obs, done = st.obs, st.done
+
+    play(4)
+    assert lr.matches == [None] * 4  # no copies yet: today against today
+    lr.end_round(None, None)
+    assert [c["round"] for c in lr.pool] == [1]
+    play(8)
+    assert sorted(m[0] for m in lr.matches) == [0, 0, 1, 1]  # the sides take turns
+    for k, ppo in enumerate(lr.ppo):
+        learned = ppo.buf[-1]["active"].reshape(4, -1)
+        assert [bool(g.any()) for g in learned] == [m[0] != k for m in lr.matches]
+    again = L(w, dict(lr.config), 1)
+    again.load_state_dict({k: np.asarray(v) for k, v in lr.state_dict().items()})
+    obs = w.reset(w.P, "arena 2")
+    for k in (0, 1):
+        assert np.allclose(again.act_side(k, obs), lr.act_side(k, obs))
+
+
+def test_tag_run_versions_and_a_person(tmp_path):
+    store = ProjectStore(tmp_path)
+    p = store.new_run("tag", "self-play")
+    p.update_config(world={"time_limit": 5, "train_arenas": 2}, run={"snapshot_every": 1})
+    p.reset()
+    p.set_speed(0)
+    p.play()
+    end = time.time() + 30
+    while p.round < 2 and time.time() < end:
+        time.sleep(0.05)
+    p.pause()
+    assert p.round >= 2 and p.best_score == -np.inf and p.records[0]["mean"] == p.records[0]["best"]
+    p.set_mode("run", "arena 21", [1, "latest"], human=1)
+    assert p.run_policies == [1, "latest"] and p.n == p.world.P
+    p.set_keys(1, 0)
+    p.step(30)
+    end = time.time() + 10
+    while p.t < 30 and time.time() < end:
+        time.sleep(0.05)
+    me = p.snapshot()["focus"]
+    assert me == p.world.C and abs(p.world.ang[0, me]) < 0.2  # the person's runner turned right, and is followed
+    ev = p.evaluate()
+    n = len(ev["versions"])
+    assert np.shape(ev["table"]) == (n, n) and 0 <= np.min(ev["table"]) <= np.max(ev["table"]) <= 1
+    store.shutdown()

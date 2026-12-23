@@ -289,6 +289,7 @@ type PPOState = Net & {
   b1: number[]; b2: number[]; std: number[]; sample: number[]; value: number; td: number | null;
   explore: boolean; updates: number; steps: number; buffered: number; rollout: number; agents: number;
   history: Update[]; gamma: number; clip: number; reward_scale: number; weights: number;
+  past?: number | null; // self-play: the round of the old copy that plays this agent
 };
 
 export function PPOBrain({ info, snap }: BrainProps) {
@@ -298,6 +299,7 @@ export function PPOBrain({ info, snap }: BrainProps) {
   const last = b.history[b.history.length - 1];
   const labels = info.action_labels;
   const perUpdate = b.agents * b.rollout;
+  const old = b.past != null; // self-play: an old copy is playing this one, and copies don't learn
 
   return (
     <div className="brain">
@@ -326,7 +328,7 @@ export function PPOBrain({ info, snap }: BrainProps) {
 
       <ControlsNow info={info} input={b.input} wants={b.explore && b.sample ? b.sample : b.output} />
 
-      <section>
+      {!old && <section>
         <h4>Critic <span className="muted">· its own guess of how well things are going</span></h4>
         <div className="critic">
           <div><span>value of this moment</span><b>{fmt(b.value, 1)}</b></div>
@@ -340,11 +342,11 @@ export function PPOBrain({ info, snap }: BrainProps) {
         <p className="muted small">
           The value is the reward it expects from here on, counting the near future most (γ {b.gamma}).
           A decision that turns out <b className="pos">better than expected</b> is made more likely in the next update,
-          a <b className="neg">worse</b> one less likely. Crashing comes out very negative.
+          a <b className="neg">worse</b> one less likely. Being out comes out very negative.
         </p>
-      </section>
+      </section>}
 
-      <section>
+      {!old && <section>
         <h4>Learning</h4>
         {b.explore ? (<>
           <div className="update-bar" title="Decisions collected since the last update">
@@ -368,9 +370,9 @@ export function PPOBrain({ info, snap }: BrainProps) {
           </div>
         )}
         {last && <p className="muted small">Last update: {last.samples.toLocaleString()} steps, {Math.round(last.clipped * 100)}% of them hit the clip.</p>}
-      </section>
+      </section>}
 
-      {b.explore && (
+      {b.explore && !old && (
         <section>
           <h4>How each update works</h4>
           <ol className="steps">

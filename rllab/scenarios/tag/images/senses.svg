@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 660" width="960" height="660" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<rect width="100%" height="100%" rx="10" fill="#161c24"/>
+<text x="32.0" y="32.0" fill="#e8ecf2" font-size="15" text-anchor="start" font-weight="600">What the ringed chaser senses</text>
+<rect x="32" y="50.0" width="896" height="560" rx="6" fill="#1a2126" stroke="#76828c" stroke-width="2"/>
+<line x1="844.0" y1="442.0" x2="928.0" y2="362.0" stroke="#fff" stroke-opacity="0.45" stroke-width="1.5"/>
+<circle cx="928.0" cy="362.0" r="4" fill="#fff"/>
+<line x1="844.0" y1="442.0" x2="846.0" y2="360.6" stroke="#fff" stroke-opacity="0.45" stroke-width="1.5"/>
+<circle cx="846.0" cy="360.6" r="4" fill="#fff"/>
+<line x1="844.0" y1="442.0" x2="704.2" y2="267.0" stroke="#fff" stroke-opacity="0.15" stroke-width="1.5"/>
+<line x1="844.0" y1="442.0" x2="718.4" y2="405.1" stroke="#fff" stroke-opacity="0.45" stroke-width="1.5"/>
+<circle cx="718.4" cy="405.1" r="4" fill="#fff"/>
+<line x1="844.0" y1="442.0" x2="631.7" y2="513.5" stroke="#fff" stroke-opacity="0.15" stroke-width="1.5"/>
+<line x1="844.0" y1="442.0" x2="741.5" y2="610.0" stroke="#fff" stroke-opacity="0.45" stroke-width="1.5"/>
+<circle cx="741.5" cy="610.0" r="4" fill="#fff"/>
+<line x1="844.0" y1="442.0" x2="884.7" y2="610.0" stroke="#fff" stroke-opacity="0.45" stroke-width="1.5"/>
+<circle cx="884.7" cy="610.0" r="4" fill="#fff"/>
+<line x1="844.0" y1="442.0" x2="928.0" y2="466.7" stroke="#fff" stroke-opacity="0.45" stroke-width="1.5"/>
+<circle cx="928.0" cy="466.7" r="4" fill="#fff"/>
+<line x1="844.0" y1="442.0" x2="844.0" y2="442.0" stroke="#e76624" stroke-width="2.5" stroke-dasharray="8 6"/>
+<line x1="844.0" y1="442.0" x2="816.0" y2="498.0" stroke="#e76624" stroke-width="2.5" stroke-dasharray="8 6"/>
+<line x1="844.0" y1="442.0" x2="676.0" y2="190.0" stroke="#338ced" stroke-width="2.5" stroke-dasharray="8 6"/>
+<line x1="844.0" y1="442.0" x2="536.0" y2="554.0" stroke="#338ced" stroke-width="2.5" stroke-dasharray="8 6"/>
+<rect x="643.0" y="402.0" width="75.4" height="70.3" rx="3" fill="#5a4a36" stroke="#8a7253" stroke-width="3"/>
+<rect x="466.5" y="280.7" width="97.8" height="44.6" rx="3" fill="#5a4a36" stroke="#8a7253" stroke-width="3"/>
+<rect x="337.1" y="437.5" width="46.2" height="75.6" rx="3" fill="#5a4a36" stroke="#8a7253" stroke-width="3"/>
+<rect x="635.8" y="261.1" width="42.3" height="66.3" rx="3" fill="#5a4a36" stroke="#8a7253" stroke-width="3"/>
+<circle cx="236.2" cy="283.0" r="38.6" fill="#4b545c" stroke="#76828c" stroke-width="3"/>
+<circle cx="833.4" cy="339.9" r="24.2" fill="#4b545c" stroke="#76828c" stroke-width="3"/>
+<circle cx="526.2" cy="200.6" r="26.9" fill="#4b545c" stroke="#76828c" stroke-width="3"/>
+<circle cx="122.4" cy="145.3" r="25.2" fill="#4b545c" stroke="#76828c" stroke-width="3"/>
+<g transform="translate(844.0 442.0) rotate(-163.6)" fill="#e76624" fill-opacity="1"><path d="M18.3 0 Q8.8 12.0 0 12.6 A12.6 12.6 0 0 1 0 -12.6 Q8.8 -12.0 18.3 0Z"/></g>
+<g transform="translate(816.0 498.0) rotate(-14.6)" fill="#e76624" fill-opacity="1"><path d="M18.3 0 Q8.8 12.0 0 12.6 A12.6 12.6 0 0 1 0 -12.6 Q8.8 -12.0 18.3 0Z"/></g>
+<g transform="translate(788.0 218.0) rotate(-40.4)" fill="#338ced" fill-opacity="0.6"><path d="M18.3 0 Q8.8 12.0 0 12.6 A12.6 12.6 0 0 1 0 -12.6 Q8.8 -12.0 18.3 0Z"/></g>
+<g transform="translate(676.0 190.0) rotate(77.3)" fill="#338ced" fill-opacity="1"><path d="M18.3 0 Q8.8 12.0 0 12.6 A12.6 12.6 0 0 1 0 -12.6 Q8.8 -12.0 18.3 0Z"/></g>
+<g transform="translate(312.0 274.0) rotate(-20.2)" fill="#338ced" fill-opacity="0.6"><path d="M18.3 0 Q8.8 12.0 0 12.6 A12.6 12.6 0 0 1 0 -12.6 Q8.8 -12.0 18.3 0Z"/></g>
+<g transform="translate(536.0 554.0) rotate(-84.1)" fill="#338ced" fill-opacity="1"><path d="M18.3 0 Q8.8 12.0 0 12.6 A12.6 12.6 0 0 1 0 -12.6 Q8.8 -12.0 18.3 0Z"/></g>
+<circle cx="844.0" cy="442.0" r="20.2" fill="none" stroke="#fff" stroke-width="2"/>
+<text x="788.0" y="196.0" fill="#e8ecf2" font-size="14" text-anchor="middle" font-weight="600">hidden</text>
+<text x="676.0" y="168.0" fill="#e8ecf2" font-size="14" text-anchor="middle" font-weight="600">seen</text>
+<text x="312.0" y="252.0" fill="#e8ecf2" font-size="14" text-anchor="middle" font-weight="600">too far away</text>
+<text x="536.0" y="532.0" fill="#e8ecf2" font-size="14" text-anchor="middle" font-weight="600">seen</text>
+<line x1="40" y1="631" x2="70" y2="631" stroke="#fff" stroke-opacity=".6" stroke-width="1.5"/><circle cx="70" cy="631" r="4" fill="#fff"/>
+<text x="82.0" y="636.0" fill="#a5b0bf" font-size="13" text-anchor="start" font-weight="400">feels a wall or a crate</text>
+<line x1="260" y1="631" x2="296" y2="631" stroke="#338ced" stroke-width="2.5" stroke-dasharray="8 6"/>
+<text x="306.0" y="636.0" fill="#a5b0bf" font-size="13" text-anchor="start" font-weight="400">sees a runner</text>
+<line x1="430" y1="631" x2="466" y2="631" stroke="#e76624" stroke-width="2.5" stroke-dasharray="8 6"/>
+<text x="476.0" y="636.0" fill="#a5b0bf" font-size="13" text-anchor="start" font-weight="400">sees a teammate</text>
+</svg>

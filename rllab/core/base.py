@@ -202,6 +202,25 @@ class World(ABC):
         """Apply live parameter changes mid-training."""
         self.config.update(changes)
 
+    # A game between sides (tag's chasers and runners): the "agents" are the players of one
+    # game, player_sides() says whose side each is on, and a map holds one game. There's no
+    # best agent then: how a game went is its outcome(), from 0 (all the second side's way)
+    # to 1 (all the first side's). key_action() lets a person play: it turns the arrow keys held
+    # (x: right +1 / left -1, y: up +1 / down -1) into player i's action. Their learner is a
+    # Learner with act_side(k, obs): side k's best actions (core/learners/self_play.py).
+    sides: ClassVar[list[str]] = []
+    outcome_label: ClassVar[str] = ""
+
+    def player_sides(self) -> np.ndarray:
+        return np.zeros(0, dtype=int)
+
+    def outcome(self) -> np.ndarray:
+        """float [games]: how each game stands."""
+        return np.zeros(0)
+
+    def key_action(self, i: int, x: float, y: float) -> np.ndarray:
+        raise NotImplementedError
+
     def render_spec(self) -> dict:
         return {}
 
@@ -229,6 +248,7 @@ class World(ABC):
         return {"key": cls.key, "title": cls.title, "description": cls.description,
                 "obs_kind": cls.obs_kind, "action_kind": cls.action_kind,
                 "realtime_hz": cls.realtime_hz, "agent_noun": cls.agent_noun,
+                "sides": cls.sides, "outcome_label": cls.outcome_label,
                 "score_label": cls.score_label, "time_unit": cls.time_unit, "time_per_tick": cls.time_per_tick,
                 "params": [p.to_dict() for p in cls.params]}
 
@@ -275,7 +295,7 @@ class Learner(ABC):
 
     @classmethod
     def supports(cls, world_cls: type[World]) -> bool:
-        return world_cls.obs_kind in cls.obs_kinds and world_cls.action_kind in cls.action_kinds
+        return world_cls.obs_kind in cls.obs_kinds and world_cls.action_kind in cls.action_kinds and not world_cls.sides
 
     @abstractmethod
     def act(self, obs: np.ndarray, explore: bool, focus: int) -> tuple[np.ndarray, dict]: ...

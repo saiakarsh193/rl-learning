@@ -115,6 +115,7 @@ class Control(BaseModel):
     policies: list[int | str] | None = None  # run mode: "latest" and/or snapshot rounds
     play: bool = False  # run mode: start at once instead of waiting for Play
     focus: int | None = None  # None / -1 = follow the leader
+    human: int | None = None  # testing a game: the side a person plays for
 
 
 class NewRun(BaseModel):
@@ -166,7 +167,7 @@ def control(pid: str, c: Control):
         elif c.action == "speed" and c.speed is not None:
             p.set_speed(c.speed)
         elif c.action == "mode" and c.mode:
-            p.set_mode(c.mode, c.map, c.policies, c.play)
+            p.set_mode(c.mode, c.map, c.policies, c.play, c.human)
         elif c.action == "focus":
             p.set_focus(c.focus)
         elif c.action == "watch":
@@ -404,6 +405,9 @@ async def stream(ws: WebSocket):
                 sb = sandboxes.get(viewer.watch.split(":", 1)[1])
                 if sb is not None:  # a person driving: steer, throttle, brake
                     sb.drive(float(msg.get("steer", 0)), float(msg.get("throttle", 0)), float(msg.get("brake", 0)))
+            elif msg.get("type") == "drive" and (p := store.open.get(viewer.watch or "")) is not None:
+                # a person playing a game: the arrow keys held, as x and y
+                p.set_keys(-float(msg.get("steer", 0)), float(msg.get("throttle", 0)) - float(msg.get("brake", 0)))
             elif msg.get("type") == "fps":
                 fps = min(60.0, max(1.0, float(msg.get("value", 25))))
 

@@ -2,7 +2,7 @@
 
 A visualization-first lab for learning machines. Train agents from scratch and watch
 them in one simulation: a team of explorers in a maze, a whole population of cars on a
-track, a crowd of bodies learning to walk. Click any agent to open its brain: its neural
+track, a crowd of bodies learning to walk, two teams learning to outplay each other. Click any agent to open its brain: its neural
 network firing live, or its Q-table and the update it just made, with real numbers.
 
 **Maze.** Q-learning fills in a table: how good every cell is, and the best way out of it.
@@ -23,7 +23,12 @@ each muscle pulls; the chart shows every footfall and every muscle over the last
 
 ![A dog trotting downhill with its muscles lit up as they pull, its gait chart below and its network on the right](images/walker-dog.jpg)
 
-The lab is organised into **projects** (scenarios: a maze, self-driving cars, muscle walkers, ...). Each
+**Tag.** Chasers and runners each learn from the other. Here today's chasers play runners from an
+earlier round; dashed lines show who the selected chaser can see, and crosses mark the caught.
+
+![An arena seen from above with crates and pillars: two orange chasers after three blue runners, two crosses where runners were caught, and the chasers' network on the right](images/tag.jpg)
+
+The lab is organised into **projects** (scenarios: a maze, self-driving cars, muscle walkers, tag, ...). Each
 is a self-contained folder with its world, the **models** that learn it, and a chapter that
 explains it; shared code (the interfaces, the training loop, learners any scenario can
 use, each with a chapter of its own) lives in `core`.
@@ -42,7 +47,7 @@ and per model (how the technique works, with examples), linked both ways.
 
 The RL is a plain Python package (`rllab`, numpy, plus Numba to compile the cars' sensor
 ray cast and the walkers' physics); `backend/` is a thin FastAPI wrapper so the React frontend can drive it, streamed
-over a WebSocket. Numba is optional for the maze and the cars (without it the sensors
+over a WebSocket. Numba is optional for the maze, tag and the cars (without it the cars' sensors
 run in numpy, slower, on a slightly coarser copy of the walls), but the muscle walkers are
 far too slow to train without it.
 
@@ -126,7 +131,8 @@ memorizes its maze (and fails unseen ones), that neuroevolution learns to drive 
 handles unseen tracks, that PPO's hand-written gradients match finite differences, the
 run lifecycle (stop conditions, save, close, resume, evaluate, reset), saved generations,
 code-defined models, the sandbox (including a keyboard car), that the walkers' bodies hold
-together whatever their muscles do, and the API and live stream.
+together whatever their muscles do, that tag is played by its rules and self-play keeps
+its old copies out of the learning, and the API and live stream.
 
 ## Where things live
 
@@ -140,7 +146,8 @@ rllab/                        the RL package (no web code)
                               resume, evaluation, saved generations
     sandbox.py                race saved models of a scenario, plus a keyboard car
     learners/                 learners any scenario can use, each with its chapter:
-                              classic.py (Q-learning), evolution.py, ppo.py, <learner>.md
+                              classic.py (Q-learning), evolution.py, ppo.py,
+                              self_play.py, <learner>.md
     chapter.md                the overview chapter
   scenarios/<name>/           one folder per scenario (discovered automatically):
     __init__.py               SCENARIO: title, summary, its models, sandbox or not
@@ -174,5 +181,6 @@ To add a scenario, see the recipe at the end of
 | Maze | generated mazes (1 to train, 4 unseen) | Q-learning: explorers sharing one table | Q-values, values, visits, policy arrows, the TD update step by step; why a table can't generalize |
 | Self-driving cars | generated tracks: a three-stage training plan from flowing loops to big F1-style circuits, some driven clockwise, 5 unseen circuits to test (2 normal, 3 big; hairpins, chicanes); optional obstacles in new random spots every round; cars with 16 distance sensors, tyre grip, downforce and sliding, separate throttle and brake | Neuroevolution: 50 networks per generation, bred. PPO: one shared actor-critic network, reinforcement learning. Plus a sandbox. | every car at once, sensor rays, the selected car's network live; lineage and breeding, or the action spread, critic and updates; races between models and against you |
 | Muscle walkers | a 2D body of bones and muscles, a human (12 muscles) or a dog (16), on flat, hilly and bumpy ground, 4 unseen grounds to test; muscles that only pull, with a realistic length and speed response | PPO on the human and on the dog; Neuroevolution on the human | muscles lighting up as they pull, a gait chart (footfalls and every muscle over the last seconds), the selected walker's network live |
+| Tag | chasers against runners in generated arenas of crates and pillars that block the way and the view (3 unseen arenas to test) | Self-play: one PPO network per side, learning from the same games, some of them against older copies | each side's network live, who sees whom, today against older versions; every version against every other in a table, and you as a chaser or a runner |
 
-A random policy works in every world as a baseline.
+A random policy works in every world except tag as a baseline.

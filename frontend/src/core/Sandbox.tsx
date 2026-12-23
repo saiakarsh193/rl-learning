@@ -465,7 +465,7 @@ function FocusBrain({ info, snap, spec }: { info: SandboxInfo; snap: SandboxSnap
 }
 
 /** Arrow keys or WASD drive; space starts and pauses. Sent on every change. */
-function Keyboard({ onToggle }: { onToggle: () => void }) {
+export function Keyboard({ onToggle }: { onToggle: () => void }) {
   const held = useRef(new Set<string>());
   const toggle = useRef(onToggle);
   toggle.current = onToggle;

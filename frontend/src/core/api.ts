@@ -24,6 +24,7 @@ export type ParamSpec = {
 
 export type WorldSpec = {
   key: string; title: string; description: string; obs_kind: string; action_kind: string;
+  sides?: string[]; outcome_label?: string; // a game between sides (tag): their names, and what a game's result means
   realtime_hz: number; agent_noun: string; score_label: string; time_unit: string; time_per_tick: number; params: ParamSpec[];
 };
 
@@ -61,6 +62,8 @@ export type EvalResult = {
   train_score: number | null; test_score: number | null;
   train_time?: number | null; test_time?: number | null; // total, only if it finished every map
   results?: MapResult[];
+  // a game: saved versions (their rounds) against each other, table[first side's version][second side's version]
+  versions?: number[]; table?: number[][]; games?: number;
 };
 
 export type Check = {
@@ -72,7 +75,10 @@ export type BestTime = { time: number; round: number };
 export type Policy = "latest" | number;
 export type SavedSnapshot = { round: number; best: number; file: string };
 export type RunResult = { policy: Policy; label: string; success: boolean; time: number | null; score: number };
-export type LastRun = { map: string; results: RunResult[] };
+export type LastRun = {
+  map: string; results?: RunResult[];
+  outcome?: number; time?: number; versions?: string[]; human?: number | null; // a game's result
+};
 
 // running = its best policy replaying in the Run view, not training.
 export type ProjectStatus = "training" | "running" | "paused" | "finished" | "closed";
@@ -129,6 +135,7 @@ export type Snapshot = {
   best_score: number | null; best_round: number; check: Check | null;
   round_wall?: number; // real seconds the current round has run so far
   best_times: Record<string, BestTime>; last_run: LastRun | null;
+  human?: number | null; // testing a game: the side a person plays for
   run_policies: Policy[]; run_labels: string[]; snapshots: SavedSnapshot[];
   stop: Config; finished: boolean; stop_reason: string | null; stop_kind?: string | null;
   generation: number; spec_version: number; eval_count: number;
@@ -165,6 +172,7 @@ export type ControlBody = {
   watch?: number; // training with all maps at once: which map to show
   n?: number; speed?: number; mode?: "train" | "run"; map?: string; policies?: Policy[]; focus?: number | null;
   play?: boolean; // run mode: start at once instead of waiting for Play
+  human?: number | null; // testing a game: the side you play for
 };
 
 export const api = {
@@ -320,7 +328,7 @@ export function connect() {
   if (!ws) openSocket();
 }
 
-/** A person driving a sandbox car: sent straight down the socket, no round trip. */
+/** A person driving a sandbox car, or playing a game in Test mode: sent straight down the socket, no round trip. */
 export function drive(steer: number, throttle: number, brake: number) {
   send({ type: "drive", steer, throttle, brake });
 }

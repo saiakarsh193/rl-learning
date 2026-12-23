@@ -17,6 +17,7 @@ import { compact, downsample, fmt, fmtDuration, fmtTime, movingAverage, SERIES }
 import { brainView, useViewToggles, worldOptions, worldView } from "./views";
 import { LineChart, type Series } from "./charts";
 import { Confirm, type ConfirmAsk, Drawer, Icon, ParamGroup, Segmented, SpeedControl } from "./controls";
+import { GameTest } from "./GameTest";
 import { ModelChip } from "./Sidebar";
 
 type Props = {
@@ -24,7 +25,7 @@ type Props = {
   onChapter: (slug: string) => void;
   onDeleted: () => void;
 };
-type Ctl = (body: ControlBody) => void;
+export type Ctl = (body: ControlBody) => void;
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
@@ -128,6 +129,7 @@ export function ProjectView({ view, catalog, onError, onChapter, onDeleted }: Pr
 
       {mode === "train"
         ? <TrainMode view={view} ctl={ctl} onTest={() => switchMode("test")} />
+        : info.world_desc.sides?.length ? <GameTest view={view} ctl={ctl} onError={onError} />
         : <TestMode view={view} ctl={ctl} onError={onError} />}
 
       <Confirm ask={ask} onClose={() => setAsk(null)} />
@@ -216,7 +218,7 @@ export function Stage({ children, render, controls, pinControls, footer, world }
 }
 
 /** Play/pause and speed, for the full-screen header. */
-function PlayControls({ snap, ctl }: { snap: Watched["snap"]; ctl: Ctl }) {
+export function PlayControls({ snap, ctl }: { snap: Watched["snap"]; ctl: Ctl }) {
   return (
     <>
       {snap.running
@@ -237,14 +239,15 @@ function TrainMode({ view, ctl, onTest }: { view: Watched; ctl: Ctl; onTest: () 
   const unit = info.world_desc.time_unit;
   const legs = snap.legs?.length ?? 1;
   const record = snap.best_times?.[snap.map];
+  const sides = info.world_desc.sides ?? [];
 
   return (
     <>
       <p className="mode-intro train">
-        <b>Training.</b> {snap.n > 1 ? `All ${snap.n} ${noun}s` : `The ${noun}`}
+        <b>Training.</b> {sides.length ? `A round is one game on each of the ${legs} training maps, all at the same time. You watch one: click a map's name to switch.` : <>{snap.n > 1 ? `All ${snap.n} ${noun}s` : `The ${noun}`}
         {legs > 1 ? (snap.batched
           ? ` run all ${legs} training maps at the same time, one copy on each; their score is the total. You watch one: click a map's name to switch.`
-          : ` run each of the ${legs} training maps in turn; their score is the total.`) : " on the training map."}{" "}
+          : ` run each of the ${legs} training maps in turn; their score is the total.`) : " on the training map."}</>}{" "}
         {info.learner_desc.round_hint}
       </p>
 
@@ -255,7 +258,7 @@ function TrainMode({ view, ctl, onTest }: { view: Watched; ctl: Ctl; onTest: () 
             <b>Training stopped after {roundNoun} {snap.round}</b>
             <span>{snap.stop_reason}{snap.stop_kind === "error"
               ? " (details in the server's log). Keep training retries the round."
-              : ". Next: test it on maps it has never seen."}</span>
+              : sides.length ? ". Next: test its versions against each other, or play it yourself." : ". Next: test it on maps it has never seen."}</span>
           </div>
           <button className="btn primary" onClick={onTest}><Icon name="test" /> Test it</button>
           <button className="btn secondary" onClick={() => ctl({ action: "play" })}
@@ -316,7 +319,7 @@ function TrainMode({ view, ctl, onTest }: { view: Watched; ctl: Ctl; onTest: () 
         <aside className="card inspector">
           <header className="card-head">
             <div>
-              <h3>{cap(noun)} {snap.focus_label}</h3>
+              <h3>{sides.length ? cap(snap.focus_label) : `${cap(noun)} ${snap.focus_label}`}</h3>
               <p>score {fmt(snap.scores[snap.focus], 2)}{snap.done[snap.focus] ? " · out" : ""}</p>
             </div>
             {snap.n > 1 && (snap.auto_focus
@@ -357,11 +360,24 @@ function Progress({ view }: { view: Watched }) {
     return out;
   }, [view.rev, records, info.world.plan]);
   const roundNoun = info.learner.round_noun;
+  const sides = info.world_desc.sides ?? [];
 
   const series = useMemo<Series[]>(() => {
     if (!records.length) return [];
     const xs = records.map((r) => r.round);
-    const win = Math.max(1, Math.round(records.length / 50));
+    const win = Math.max(1, Math.round(records.length / (sides.length ? 25 : 50)));
+    if (sides.length) { // a game: today's sides against each other, and each against older copies of the other
+      const line = (id: string, label: string, color: string): Series => {
+        const pts = records.filter((r) => r.stats?.[id] !== undefined);
+        const ys = pts.map((r) => r.stats[id] * 100);
+        return { id, label, color, points: downsample(pts.map((r) => r.round), win > 1 ? movingAverage(ys, win) : ys, 400) };
+      };
+      return [
+        line("today", "today vs today", SERIES[2]),
+        line("a_vs_past", `today's ${sides[0]}s vs older ${sides[1]}s`, SERIES[1]),
+        line("b_vs_past", `older ${sides[0]}s vs today's ${sides[1]}s`, SERIES[0]),
+      ].filter((s) => s.points.length);
+    }
     const smooth = (ys: number[]) => (win > 1 ? movingAverage(ys, win) : ys);
     const out: Series[] = [
       { id: "best", label: win > 1 ? `best (avg of ${win})` : "best", color: SERIES[0], points: downsample(xs, smooth(records.map((r) => r.best)), 400) },
@@ -449,23 +465,28 @@ function Progress({ view }: { view: Watched }) {
       <header className="card-head">
         <div>
           <h3>Progress</h3>
-          <p>{info.world_desc.score_label}, per {roundNoun}</p>
+          <p>{sides.length ? `${info.world_desc.outcome_label}, per ${roundNoun}` : `${info.world_desc.score_label}, per ${roundNoun}`}</p>
         </div>
         <dl className="stats">
           <div title={limit ? `${compact(snap.round)} ${roundNoun}s done; training stops at ${compact(limit)}` : `${roundNoun}s done`}>
             <dt>{roundNoun}s</dt>
             <dd>{compact(snap.round)}{limit > 0 && <small> / {compact(limit)}</small>}</dd>
           </div>
-          <div title={`The highest score any ${noun} has reached, in ${roundNoun} ${snap.best_round}`}>
+          {!sides.length && <div title={`The highest score any ${noun} has reached, in ${roundNoun} ${snap.best_round}`}>
             <dt>best score</dt>
             <dd>{fmt(snap.best_score, 2)}{snap.best_score != null && <small> {shortRound} {snap.best_round}</small>}</dd>
-          </div>
-          {lastRecord && (
+          </div>}
+          {sides.length > 0 && lastRecord && (
+            <div title={`Average over the last ${roundNoun}'s games`}>
+              <dt>{info.world_desc.outcome_label}, last {roundNoun}</dt><dd>{Math.round(lastRecord.mean * 100)}%</dd>
+            </div>
+          )}
+          {!sides.length && lastRecord && (
             <div title={`The average ${noun}'s score in the last ${roundNoun}. The gap to the best shows how much the ${noun}s still differ.`}>
               <dt>average, last {roundNoun}</dt><dd>{fmt(lastRecord.mean, 2)}</dd>
             </div>
           )}
-          {lastRecord && legsPerRound > 0 && (
+          {!sides.length && lastRecord && legsPerRound > 0 && (
             <div title={`Last ${roundNoun}: of every ${noun} on every map, the share that reached the finish.` +
               (legsPerRound > 1 ? ` ${Math.round(lastRecord.success * 100)}% finished all ${legsPerRound} maps in one ${roundNoun}.` : "")}>
               <dt>runs finished</dt><dd>{Math.round((lastRecord.finish_rate ?? lastRecord.success) * 100)}%</dd>
@@ -492,7 +513,7 @@ function Progress({ view }: { view: Watched }) {
           )}
         </dl>
       </header>
-      <LineChart series={series} height={190} legend directLabels={series.length > 1} xLabel={roundNoun} yLabel="score" markers={stageMarks}
+      <LineChart series={series} height={190} legend directLabels={series.length > 1 && !sides.length} xLabel={roundNoun} yLabel={sides.length ? `% ${info.world_desc.outcome_label}` : "score"} markers={stageMarks}
         empty={`Each finished ${roundNoun} adds a point here`} />
       {info.learner_desc.chart_note && series.length > 1 && <p className="chart-note">{info.learner_desc.chart_note}</p>}
       {partSeries.length > 0 && (
@@ -616,10 +637,10 @@ function TestMode({ view, ctl, onError }: { view: Watched; ctl: Ctl; onError: (m
             <World info={info} spec={spec} state={snap.world} brain={snap.brain} tags={snap.tags} labels={labels}
               focus={focus} autoFocus={snap.auto_focus} size="main" maxHeight={maxHeight} show={show}
               onSelect={racing ? (i) => ctl({ action: "focus", focus: i }) : undefined} />
-          )} footer={racing && last && last.results.length > 1 && (
+          )} footer={racing && last && (last.results?.length ?? 0) > 1 && (
             <div className="race-results">
               <span>Last run on {map}:</span>
-              {last.results.map((r) => (
+              {last.results!.map((r) => (
                 <span key={String(r.policy)} className={r.success ? "ok" : "fail"}>
                   <b>{r.label}</b> {r.success ? fmtTime(r.time, unit) : "didn't finish"}
                 </span>
